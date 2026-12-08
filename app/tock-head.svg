@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="60 42 182 196" role="img" aria-label="RECUR">
+  <!-- Tock's head: the RECUR logo -->
+  <g transform="translate(104 78) rotate(-32)">
+    <path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#EAC119" stroke="#1D1D1B" stroke-width="7" stroke-linejoin="round"/>
+    <rect x="-30" y="11" width="60" height="8" rx="4" fill="#EAC119" stroke="#1D1D1B" stroke-width="7"/>
+  </g>
+  <g transform="translate(196 78) rotate(32)">
+    <path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#EAC119" stroke="#1D1D1B" stroke-width="7" stroke-linejoin="round"/>
+    <rect x="-30" y="11" width="60" height="8" rx="4" fill="#EAC119" stroke="#1D1D1B" stroke-width="7"/>
+  </g>
+  <circle cx="158" cy="158" r="74" fill="#1D1D1B"/>
+  <circle cx="150" cy="150" r="74" fill="#ED773C" stroke="#1D1D1B" stroke-width="8"/>
+  <circle cx="150" cy="152" r="54" fill="#F8F5EF" stroke="#1D1D1B" stroke-width="7"/>
+  <g stroke="#1D1D1B" stroke-width="7" stroke-linecap="round"><path d="M150 104v8M150 192v8M102 152h8M190 152h8"/></g>
+  <ellipse cx="121" cy="166" rx="9" ry="6" fill="#EAA7C7"/><ellipse cx="179" cy="166" rx="9" ry="6" fill="#EAA7C7"/>
+  <ellipse cx="134" cy="148" rx="8" ry="10.5" fill="#1D1D1B"/><ellipse cx="166" cy="148" rx="8" ry="10.5" fill="#1D1D1B"/>
+  <circle cx="136.5" cy="144.5" r="3" fill="#F8F5EF"/><circle cx="168.5" cy="144.5" r="3" fill="#F8F5EF"/>
+  <path d="M137 167 Q150 180 163 167" fill="none" stroke="#1D1D1B" stroke-width="7" stroke-linecap="round"/>
+</svg>
