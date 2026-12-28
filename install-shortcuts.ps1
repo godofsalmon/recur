@@ -69,6 +69,17 @@ foreach ($dir in @($root, $Desktop, $StartMenu)) {
   Write-Host "Shortcut: $(Join-Path $dir 'RECUR.lnk')"
 }
 
+# --- card reminders: let RECUR's own Edge profile show them (Edge must not be using that profile) ---
+$helper = Join-Path $root 'installer\Reminders.cs'
+if (Test-Path $helper) {
+  $open = Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe'" | Where-Object { $_.CommandLine -like "*--user-data-dir=*$data*" }
+  if ($open) { Write-Host 'RECUR is open, so card reminders were not set up. Close it and run this again to allow them.' }
+  else {
+    try { Add-Type -Path $helper; if ([Reminders]::Allow($data)) { Write-Host 'Card reminders allowed' } }
+    catch { Write-Host "Card reminders could not be set up: $($_.Exception.Message)" }
+  }
+}
+
 # --- Settings > Apps > Installed apps (per-user, so no admin prompt) ---
 $uninstaller = Join-Path $root 'uninstall.ps1'
 if (Test-Path $uninstaller) {

@@ -263,11 +263,12 @@ let planAdded = [];  // earnings syncPlans() just added by itself, to mention th
 const DEFAULT_CATS = ['Housing', 'Utilities', 'Subscriptions', 'Insurance', 'Loans & Credit', 'Phone & Internet', 'Transport', 'Health', 'Savings', 'Other'];
 // Colours for categories, cards, accounts and notes.
 // All carry muted-black text at 5:1 or better.
-const PALETTE = ['#FFC93C', '#FF7A5C', '#A47BFF', '#A9D7FF', '#FF8FA3', '#CDB4FF', '#FFB08A', '#FF7AC0', '#2DD27A', '#CFCFCF', '#5BA8FF'];
+const PALETTE = ['#FFC93C', '#FF7A5C', '#A47BFF', '#A9D7FF', '#FF8FA3', '#CDB4FF', '#FFB08A', '#FF7AC0', '#62C08D', '#CFCFCF', '#5BA8FF'];
 // Colours from the two earlier palettes, in the same order, so saved ones move to the closest new colour (custom colours stay)
 const OLD_PALETTES = [['#EAC119', '#ED773C', '#808BC5', '#9ED6DF', '#E68E8B', '#B7BDE2', '#F4B48E', '#EAA7C7', '#93C4B8', '#CFC5B3'],
   ['#FFE45E', '#FF8C82', '#4FD1C5', '#A78BFA', '#FFB86B', '#7CB7FF', '#9BE38B', '#F9A8D4', '#B5E8F7', '#D6D3CB']];
-const migrateColor = c => { for (const p of OLD_PALETTES) { const i = p.indexOf(String(c).toUpperCase()); if (i >= 0) return PALETTE[i]; } return c; };
+const BRIGHT_GREEN = '#2DD27A'; // the green before 1.5.0
+const migrateColor = c => { if (String(c).toUpperCase() === BRIGHT_GREEN) return PALETTE[8]; for (const p of OLD_PALETTES) { const i = p.indexOf(String(c).toUpperCase()); if (i >= 0) return PALETTE[i]; } return c; };
 const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'NZD', 'PHP', 'INR', 'SGD', 'JPY', 'CHF', 'ZAR', 'MXN', 'BRL', 'AED'];
 
 function defaultColor(name) {
@@ -371,7 +372,7 @@ function cleanSettings(x) {
   return {
     currency: /^[A-Z]{3}$/.test(o.currency) ? o.currency : 'USD', soonDays: Math.min(60, Math.max(1, n || 7)),
     balance: o.balance === '' || o.balance == null || !isFinite(+o.balance) ? '' : String(o.balance),
-    theme: o.theme === 'dark' ? 'dark' : 'light', balAcct: String(o.balAcct || ''), notify: !!o.notify,
+    theme: o.theme === 'dark' ? 'dark' : 'light', balAcct: String(o.balAcct || ''), notify: !!o.notify, notifyBills: !!o.notifyBills, notifyEarn: !!o.notifyEarn,
   };
 }
 function cleanBills(arr) {
@@ -556,7 +557,7 @@ function replaceAll(next, msg) {
 const applyTheme = () => { document.documentElement.dataset.theme = state.settings.theme === 'dark' ? 'dark' : 'light'; };
 applyTheme();
 
-const ui = { view: 'overview', calMonth: new Date(today().getFullYear(), today().getMonth(), 1), q: '', cat: '', freq: '', sort: 'next', exView: 'months', catView: 'bills', status: 'all', period: 'next3', searchFrom: '' };
+const ui = { view: 'overview', calMonth: new Date(today().getFullYear(), today().getMonth(), 1), q: '', cat: '', freq: '', sort: 'next', exView: 'months', catView: 'bills', bell: 'all', status: 'all', period: 'next3' };
 
 // ---------------------------------------------------------------- money
 function money(n, compact = false) {
@@ -592,14 +593,11 @@ const catTag = c => `<span class="cat-tag" style="--cat:${catColor(c)}">${esc(c)
 const autoTag = e => (e.autopay ? `<span class="auto">${ic('zap')}Auto</span>` : '<span class="manual">MANUAL</span>');
 
 // ---------------------------------------------------------------- render shell
-const TITLES = { overview: 'Overview', expenses: 'Bills', spending: 'Expenses', earnings: 'Earnings', accounts: 'Accounts', cards: 'Credit cards', notes: 'Notes', lists: 'Categories', settings: 'Settings' };
 
 function render() {
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === ui.view));
-  $('#topTitle').textContent = TITLES[ui.view];
-  $('#todayChip').textContent = today().toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+  $('#topDate').textContent = today().toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
   const view = $('#view'), restore = keepTyping(view);
-  if ($('#globalSearch').value !== ui.q) $('#globalSearch').value = ui.q;
   Controls.close();
   view.innerHTML = updateStrip() + ({ overview: viewOverview, expenses: viewExpenses, spending: viewSpending, earnings: viewEarnings, accounts: viewAccounts, cards: viewCards, notes: viewNotes, lists: viewLists, settings: viewSettings })[ui.view]();
   restore();
@@ -752,7 +750,7 @@ function viewOverview() {
   const shown = Math.max(10, late.length);
   const upHtml = list.length
     ? `<div class="up-list">${list.slice(0, shown).map(upRow).join('')}</div>
-       ${list.length > shown ? `<div style="margin-top:14px"><button class="btn sm" data-act="go" data-view="calendar">+${list.length - shown} more · open calendar</button></div>` : ''}`
+       ${list.length > shown ? `<div style="margin-top:16px"><button class="btn sm" data-act="go" data-view="calendar">+${list.length - shown} more · open calendar</button></div>` : ''}`
     : `<p class="hint">Nothing is due in the next 30 days.</p>`;
 
   return head + alert + stats + `
@@ -1046,11 +1044,15 @@ function updateBalance() {
 }
 
 // ---------------------------------------------------------------- expenses
+// the search box above a page's list; pages share it, and going to another page clears it
+const searchBox = hint => `<label class="search">${ic('search')}<input id="listSearch" placeholder="${hint}" value="${esc(ui.q)}" autocomplete="off"></label>`;
+const matchesSearch = (...texts) => { const q = ui.q.trim().toLowerCase(); return !q || texts.some(v => String(v || '').toLowerCase().includes(q)); };
+// Expenses and Earnings: the box, and what the search found across every month
+const logSearch = (hint, found) => `<div class="toolbar">${searchBox(hint)}${!ui.q.trim() ? '' : `<span class="hint" role="status">${found.length ? `${count(found.length, 'result')} · Total <b>${esc(money(spendSum(found)))}</b>` : 'Nothing found. Try another word.'}</span>`}</div>`;
 const hasFilters = () => !!(ui.q.trim() || ui.cat || ui.freq);
 function filteredExpenses() {
-  const q = ui.q.trim().toLowerCase();
   return state.expenses.filter(e =>
-    (!q || [e.name, e.category, e.account, e.notes].some(v => String(v || '').toLowerCase().includes(q))) &&
+    matchesSearch(e.name, e.category, e.account, e.notes) &&
     (!ui.cat || e.category === ui.cat) && (!ui.freq || e.freq === ui.freq));
 }
 
@@ -1078,7 +1080,7 @@ function viewExpenses() {
   const seg = `<div class="seg" role="tablist" aria-label="Bills view">${tab('months', 'columns', 'By month')}${tab('calendar', 'calendar', 'Calendar')}${tab('list', 'list', 'All bills')}</div>`;
   if (ui.exView === 'calendar') return head + seg + billCalendar();
   const toolbar = `<div class="toolbar">
-    <label class="search">${ic('search')}<input id="listSearch" placeholder="Filter..." value="${esc(ui.q)}" autocomplete="off"></label>
+    ${searchBox('Search bills...')}
     <select class="select" id="fCat">${opt('', 'All categories', ui.cat)}${cats.map(c => opt(c, c, ui.cat)).join('')}</select>
     <select class="select" id="fFreq">${opt('', 'Any frequency', ui.freq)}${Object.entries(FREQS).map(([k, f]) => opt(k, f.label, ui.freq)).join('')}</select>
     ${months
@@ -1225,7 +1227,7 @@ function expenseTable() {
         <button class="icon-btn sm" title="${e.active ? 'Pause' : 'Resume'}" data-act="toggle" data-id="${e.id}">${ic(e.active ? 'pause' : 'play')}</button>
         <button class="icon-btn sm" title="Delete" data-act="delete" data-id="${e.id}">${ic('trash')}</button>
       </div></td></tr>`;
-  }).join('') : `<tr><td colspan="7"><p class="hint" style="padding:10px 0">No bills match these filters.</p></td></tr>`;
+  }).join('') : `<tr><td colspan="7"><p class="hint" style="padding:12px 0">No bills match these filters.</p></td></tr>`;
 
   const monthlyTotal = rows.reduce((s, e) => s + monthlyEq(e), 0);
   return `<div class="card table-wrap">
@@ -1270,7 +1272,7 @@ function billCalendar() {
         <span>${m.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>${ic('down')}</button>
       <button class="btn sm" data-act="cal" data-dir="0">Today</button>
       <span class="grow"></span>
-      <span class="pill" style="background:var(--mustard);font-size:12px;padding:6px 10px">Month total: ${esc(monthTotal)}</span>
+      <span class="pill" style="background:var(--mustard);font-size:12px;padding:8px 12px">Month total: ${esc(monthTotal)}</span>
       <button class="icon-btn" data-act="cal" data-dir="-1" title="Previous month">${ic('left')}</button>
       <button class="icon-btn" data-act="cal" data-dir="1" title="Next month">${ic('right')}</button>
     </div>
@@ -1560,11 +1562,12 @@ function viewSpending() {
   </div>`;
 
   // ---- one table per month, newest first
-  const months = [...new Set(all.map(spendKey))].sort().reverse();
-  const shown = spendUi.all ? months : months.slice(0, SPEND_SHOWN);
+  const found = all.filter(s => matchesSearch(s.item, s.category, s.account, s.note));
+  const months = [...new Set(found.map(spendKey))].sort().reverse();
+  const shown = spendUi.all || ui.q.trim() ? months : months.slice(0, SPEND_SHOWN);
   const tables = shown.map(k => {
     // newest first; .reverse() first so items on the same day show the last one logged on top
-    const rows = all.filter(s => spendKey(s) === k).reverse().sort(newestFirst);
+    const rows = found.filter(s => spendKey(s) === k).reverse().sort(newestFirst);
     const total = spendSum(rows), [y, m] = k.split('-').map(Number), first = new Date(y, m - 1, 1);
     const catPills = topPills(rows, s => s.category, catColor);
     return `<section class="card month-card spend-month${k === thisK ? ' now' : ''}">
@@ -1590,7 +1593,7 @@ function viewSpending() {
     </section>`;
   }).join('');
   const more = olderBtn(months.length - shown.length, 'sp-all');
-  return head + bar + stats + `<div class="month-list">${tables}${more}</div>`;
+  return head + bar + stats + logSearch('Search expenses...', found) + `<div class="month-list">${tables}${more}</div>`;
 }
 
 function addSpend(ev) {
@@ -1602,6 +1605,7 @@ function addSpend(ev) {
   if (!isISO(date)) return err('Pick the date.');
   const s = { id: uid(), date, item, amount: round2(amount), category: f.category.value, account: f.account.value, note: '' };
   state.spend.push(s);
+  ui.q = ''; // so the new one shows
   Object.assign(spendUi, { cat: s.category, acct: s.account, date: date === toISO(today()) ? '' : date }); // keep the picks for the next one
   f.namedItem('item').value = f.amount.value = '';
   save(); render();
@@ -1648,7 +1652,7 @@ $('#spendDel').addEventListener('click', () => { const id = spendEditing; spendM
 // ---------------------------------------------------------------- earnings
 // Money coming in { id, date, source, amount, type, account, note }, one table per month like Expenses.
 // `type` is one of EARN_TYPES; `source` is free text (suggested from earlier entries); `account` = paid into.
-const EARN_TYPES = { Salary: '#2DD27A', Freelance: '#A47BFF', 'Side job': '#FF7AC0', Bonus: '#FFC93C', Interest: '#5BA8FF', Refund: '#CFCFCF', Gift: '#FF7A5C', Other: '#B5B5B5' };
+const EARN_TYPES = { Salary: '#62C08D', Freelance: '#A47BFF', 'Side job': '#FF7AC0', Bonus: '#FFC93C', Interest: '#5BA8FF', Refund: '#CFCFCF', Gift: '#FF7A5C', Other: '#B5B5B5' };
 const earnColor = t => EARN_TYPES[t] || EARN_TYPES.Other;
 const earnTag = t => `<span class="cat-tag" style="--cat:${earnColor(t)}">${esc(t)}</span>`;
 const EARN_SHOWN = 6;
@@ -1691,10 +1695,11 @@ function viewEarnings() {
   </div>`;
 
   // ---- one table per month, newest first
-  const months = [...new Set(all.map(spendKey))].sort().reverse();
-  const shown = earnUi.all ? months : months.slice(0, EARN_SHOWN);
+  const found = all.filter(x => matchesSearch(x.source, x.type, x.account, x.note));
+  const months = [...new Set(found.map(spendKey))].sort().reverse();
+  const shown = earnUi.all || ui.q.trim() ? months : months.slice(0, EARN_SHOWN);
   const tables = shown.map(k => {
-    const rows = earnInMonth(k).reverse().sort(newestFirst);
+    const rows = found.filter(x => spendKey(x) === k).reverse().sort(newestFirst);
     const total = spendSum(rows), [y, m] = k.split('-').map(Number), mFirst = new Date(y, m - 1, 1);
     const pills = topPills(rows, x => x.type, earnColor);
     return `<section class="card month-card spend-month${k === thisK ? ' now' : ''}">
@@ -1720,7 +1725,7 @@ function viewEarnings() {
     </section>`;
   }).join('');
   const more = olderBtn(months.length - shown.length, 'er-all');
-  return head + bar + stats + plans + `<div class="month-list">${tables}${more}</div>`;
+  return head + bar + stats + plans + (all.length ? logSearch('Search earnings...', found) : '') + `<div class="month-list">${tables}${more}</div>`;
 }
 
 // ---- repeating earnings: automatic (added by itself) or manual (marked received), like autopay and manual bills
@@ -1870,6 +1875,7 @@ function addEarn(ev) {
   if (!isISO(date)) return err('Pick the date.');
   const x = { id: uid(), date, source, amount: round2(amount), type: f.type.value, account: f.account.value, note: '' };
   state.earn.push(x);
+  ui.q = '';
   Object.assign(earnUi, { type: x.type, acct: x.account, date: date === toISO(today()) ? '' : date });
   f.source.value = f.amount.value = '';
   save(); render();
@@ -2253,7 +2259,7 @@ function ccCovers(c, list, carry = 0) {
   const need = list.length ? list[list.length - 1].min : c.minPay;
   return need > 0 ? round2(carry + spendSum(list)) >= need : list.length > 0;
 }
-// cards that need paying soon (or are late): for the bell, Overview, toasts and desktop reminders
+// cards that need paying soon (or are late): for the bell, Overview, toasts and reminders
 function ccAlerts(days = state.settings.soonDays) {
   const t = today();
   return state.cards.map(c => ({ c, s: ccStatus(c) }))
@@ -2529,37 +2535,63 @@ function deleteCardUpdate(id, xid) {
 $('#ccHistEdit').addEventListener('click', () => openCard(ccHistId));
 $('#ccHistPay').addEventListener('click', () => openCardPay(ccHistId, 'pay'));
 
-// ---- desktop reminders (Windows notifications), once a day per card while it's due within 3 days or late.
-// They only appear while RECUR is open; the bell and Overview show the same list.
+// ---- reminders (pop-ups Edge shows on screen): at most once a day for each thing that needs attention.
+// They only appear while RECUR is open; the bell shows the same things.
+// Edge doesn't remember an "Allow" for pages opened from a file, so the installer saves it (installer\Reminders.cs).
 const NOTIFY_KEY = 'recur.notified';
-const notifyOn = () => !!state.settings.notify && 'Notification' in window && Notification.permission === 'granted';
-function notifyCards() {
-  if (!notifyOn()) return;
-  let seen = {};
-  try { seen = JSON.parse(localStorage.getItem(NOTIFY_KEY)) || {}; } catch { /* reset */ }
-  const day = toISO(today());
-  for (const { c, s } of ccAlerts(3)) {
-    if (seen[c.id] === day) continue;
-    seen[c.id] = day;
-    const n = diffDays(today(), s.next);
-    const title = s.late ? `${c.name} payment is late` : `${c.name} payment due ${n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`}`;
-    const body = `${s.late ? `It was due ${fmtShort(s.late)}.` : `Due ${fmtShort(s.next)}.`}${c.minPay ? ` Planned payment ${money(c.minPay)}.` : ''} Owed ${money(Math.max(0, c.balance))}.`;
-    try {
-      const note = new Notification(title, { body, icon: 'icon.png', tag: `recur-${c.id}` });
-      note.onclick = () => { window.focus(); go('cards'); note.close(); };
-    } catch { /* blocked */ }
+const REMINDERS = { notify: ['Credit cards', 'Due within 3 days or late.', 'Credit card'], notifyBills: ['Bills', 'Due within 3 days or late.', 'Bill'], notifyEarn: ['Earnings', 'On payday.', 'Earnings'] };
+const canNotify = () => 'Notification' in window && Notification.permission === 'granted';
+const notifyOn = kind => !!state.settings[kind] && canNotify();
+const inDays = d => { const n = diffDays(today(), d); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`; };
+// everything to remind about now: { key, d, title, body, view }, oldest first
+function remindersDue() {
+  const t = today(), out = [];
+  if (notifyOn('notify')) for (const { c, s } of ccAlerts(3)) out.push({ key: c.id, d: s.late || s.next, view: 'cards',
+    title: s.late ? `${c.name} payment is late` : `${c.name} payment due ${inDays(s.next)}`,
+    body: `${s.late ? `It was due ${fmtShort(s.late)}.` : `Due ${fmtShort(s.next)}.`}${c.minPay ? ` Planned payment ${money(c.minPay)}.` : ''} Owed ${money(Math.max(0, c.balance))}.` });
+  // several missed dates of one bill or earning are one reminder
+  const missed = list => [...Map.groupBy(list, x => x.e.id).values()].map(l => ({ ...l[0], more: l.length > 1 ? ` ${l.length - 1} more waiting.` : '' }));
+  if (notifyOn('notifyBills')) {
+    for (const { e, d, more } of missed(overdueAll())) out.push({ key: `${e.id}|late`, d, view: 'expenses', title: `${e.name} is late`, body: `${amtText(e, d)} was due ${fmtShort(d)}.${more}` });
+    for (const { e, d } of unpaid(upcoming(t, addDays(t, 3)))) out.push({ key: `${e.id}|${toISO(d)}`, d, view: 'expenses',
+      title: `${e.name} ${e.autopay ? 'will be deducted' : 'is due'} ${inDays(d)}`, body: `${amtText(e, d)}${e.account ? ` from ${e.account}` : ''}, ${fmtShort(d)}.` });
   }
-  try { localStorage.setItem(NOTIFY_KEY, JSON.stringify(seen)); } catch { /* full */ }
+  if (notifyOn('notifyEarn')) {
+    for (const { e, d, more } of missed(plansWaiting())) out.push({ key: `${e.id}|got`, d, view: 'earnings',
+      title: `${e.name}: payday ${d < t ? `was ${fmtShort(d)}` : 'is today'}`, body: `+${money(e.amount)}. Mark it received when it arrives.${more}` });
+    for (const { e, d } of expected(t, t).filter(x => x.e.autopay)) out.push({ key: `${e.id}|auto`, d, view: 'earnings', auto: true,
+      title: `${e.name}: payday is today`, body: `+${money(e.amount)}. RECUR adds it for you tomorrow.` });
+  }
+  return out.sort((a, b) => a.d - b.d);
 }
-async function toggleNotify() {
-  if (state.settings.notify) { state.settings.notify = false; save(); render(); return; }
-  if (!('Notification' in window)) return toast("This window can't show desktop notifications", true);
-  const r = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
-  if (r !== 'granted') { render(); return toast('Notifications are blocked for RECUR in Edge', true); }
-  state.settings.notify = true; save(); render();
-  toast('Desktop reminders on');
-  notifyCards();
+function sendReminders() {
+  const day = toISO(today()), seen = {};
+  try { for (const [k, v] of Object.entries(JSON.parse(localStorage.getItem(NOTIFY_KEY)) || {})) if (v === day) seen[k] = v; } catch { /* reset */ }
+  const list = remindersDue().filter(x => !seen[x.key]), n = list.length;
+  if (!n) return;
+  // several at once are one pop-up with a short list
+  const one = n === 1 ? list[0] : { key: 'list', view: 'overview', title: list.every(x => x.auto) ? `${n} paydays today` : `${n} things need you`,
+    body: list.slice(0, 4).map(x => x.title).join(' · ') + (n > 4 ? ` · and ${n - 4} more` : '') };
+  try {
+    const note = new Notification(one.title, { body: one.body, icon: 'icon.png', tag: `recur-${one.key}` });
+    note.onclick = () => { window.focus(); go(one.view); note.close(); };
+    for (const x of list) seen[x.key] = day;
+    localStorage.setItem(NOTIFY_KEY, JSON.stringify(seen));
+  } catch { /* blocked or full */ }
 }
+async function toggleNotify(kind) {
+  if (notifyOn(kind)) { state.settings[kind] = false; save(); render(); return; }
+  if (!('Notification' in window)) return toast("This window can't show reminders", true);
+  if (!canNotify() && location.protocol !== 'file:') await Notification.requestPermission();
+  if (!canNotify()) { render(); return toast('Edge is blocking reminders. Run the RECUR installer again to allow them.', true, null, 6000); }
+  state.settings[kind] = true; save(); render();
+  toast(`${REMINDERS[kind][2]} reminders on`);
+  sendReminders();
+}
+const reminderRow = () => `<div class="set-row reminders"><div class="lbl">Reminders</div><div class="hint">Pop-ups on your screen while RECUR is open or minimized.</div>
+        <div class="rm-list">${Object.entries(REMINDERS).map(([k, [name, hint, label]]) => `<div class="rm-row"><div><div class="lbl">${name}</div><div class="hint">${hint}</div></div>
+          <div class="switch-wrap"><span>${notifyOn(k) ? 'ON' : 'OFF'}</span>
+            <button class="switch" role="switch" aria-checked="${notifyOn(k)}" aria-label="${label} reminders" data-act="notify" data-kind="${k}"></button></div></div>`).join('')}</div></div>`;
 
 // ---------------------------------------------------------------- notes
 // Free-form lists of one-off costs. They never touch the calendar, totals or exports.
@@ -2808,9 +2840,7 @@ function viewSettings() {
         <select class="select" id="sCurrency">${list.map(c => `<option ${c === cur ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
       <div class="set-row"><div><div class="lbl">"Due soon" window</div><div class="hint">Days ahead the bell and yellow tags warn you.</div></div>
         <input class="select" id="sSoon" aria-label="Due soon window, in days" type="number" min="1" max="60" value="${state.settings.soonDays}"></div>
-      <div class="set-row"><div><div class="lbl">Card reminders</div><div class="hint">A Windows notification when a credit card payment is due within 3 days or late. Shows while RECUR is open.</div></div>
-        <div class="switch-wrap"><span>${notifyOn() ? 'ON' : 'OFF'}</span>
-          <button class="switch" role="switch" aria-checked="${notifyOn()}" aria-label="Card reminders" data-act="notify"></button></div></div>
+      ${reminderRow()}
       ${updateRow()}
     </div>
     <div class="card">
@@ -2835,17 +2865,26 @@ function viewSettings() {
 // ---------------------------------------------------------------- bell + sidebar
 function renderBell() {
   const t = today(), list = [...overdueAll(), ...unpaid(upcoming(t, addDays(t, state.settings.soonDays)))], cards = ccAlerts(), pays = plansWaiting();
-  const c = $('#bellCount'), n = list.length + cards.length + pays.length;
+  // earnings: ones to mark received, then paydays still to come. Only the first kind counts in the number, as the rest need nothing yet
+  const isWaiting = new Set(pays.map(x => `${x.e.id}|${toISO(x.d)}`));
+  const coming = expected(t, addDays(t, state.settings.soonDays)).filter(x => !isWaiting.has(`${x.e.id}|${toISO(x.d)}`)).sort((x, y) => x.d - y.d);
+  const c = $('#bellCount'), owed = list.length + cards.length, n = owed + pays.length;
   c.hidden = !n; c.textContent = n > 99 ? '99+' : n;
-  $('#bellPop').innerHTML = `<h4>Unpaid · next ${state.settings.soonDays} days</h4>` + (n
-    ? pays.map(({ e, d }) => `<div class="pop-row"><div class="grow"><div class="nm">${esc(e.name)}</div><div class="sub">${esc(fmtLong(d))} · +${esc(money(e.amount))}</div>
-        <div style="margin-top:4px">${dueTag(e, d)}<span class="pop-kind">${ic('cash')}Earning</span></div></div>${gotBtn(e, d, true)}</div>`).join('')
-      + cards.map(({ c, s }) => `<div class="pop-row"><div class="grow"><div class="nm">${esc(c.name)}</div>
+  const earnRow = ({ e, d }, waiting) => `<div class="pop-row"><div class="grow"><div class="nm">${esc(e.name)}</div><div class="sub">${esc(fmtLong(d))} · <span class="delta-in down">+${esc(money(e.amount))}</span></div>
+        <div style="margin-top:4px">${waiting && d < t ? dueTag(e, d) : `<span class="when${waiting ? ' warm' : ''}">${whenLabel(d)}</span>`}${e.autopay ? ` ${autoTag(e)}` : ''}</div></div>${waiting ? gotBtn(e, d, true) : ''}</div>`;
+  const next = `next ${state.settings.soonDays} days`, show = ui.bell;
+  const bills = `<h4>Unpaid · ${next}</h4>` + (owed
+    ? cards.map(({ c, s }) => `<div class="pop-row"><div class="grow"><div class="nm">${esc(c.name)}</div>
         <div class="sub">${esc(fmtLong(s.late || s.next))}${c.minPay ? ` · ${esc(money(c.minPay))}` : ''} · owed ${esc(money(Math.max(0, c.balance)))}</div>
         <div style="margin-top:4px">${ccTag(s)}<span class="pop-kind">${ic('card')}Credit card</span></div></div><button class="pay-btn compact" data-act="cc-pay" data-id="${c.id}" title="Log a payment for ${esc(c.name)}">${ic('check')}</button></div>`).join('')
       + list.map(({ e, d }) => `<div class="pop-row"><div class="grow"><div class="nm">${esc(e.name)}</div><div class="sub">${esc(fmtLong(d))} · ${esc(amtText(e, d))}</div>
         <div style="margin-top:4px">${dueTag(e, d)}</div></div>${payBtn(e, d, true)}</div>`).join('')
     : '<div class="empty-mini">Nothing left to pay. Relax.</div>');
+  const earnRows = pays.map(x => earnRow(x, true)).join('') + coming.map(x => earnRow(x, false)).join('');
+  const earnings = earnRows || show === 'earnings' ? `<h4>Coming in · ${next}</h4>${earnRows || `<div class="empty-mini">No repeating earnings in the ${next}.</div>`}` : '';
+  const tab = (v, label) => `<button type="button" class="${v === show ? 'on' : ''}" aria-pressed="${v === show}" data-act="bell-show" data-v="${v}">${label}</button>`;
+  $('#bellPop').innerHTML = `<div class="pop-filter"><div class="seg cat-seg" role="group" aria-label="Show">${tab('all', 'All')}${tab('bills', 'Bills')}${tab('earnings', 'Earnings')}</div></div>`
+    + (show === 'earnings' ? '' : bills) + (show === 'bills' ? '' : earnings);
 }
 function renderNextUp() {
   const t = today(), n = unpaid(upcoming(t, addDays(t, 400)))[0];
@@ -3356,7 +3395,7 @@ function toast(msg, warn = false, undo = null, ms = undo ? 5000 : 2600) {
 
 // ---------------------------------------------------------------- events
 function go(view) {
-  ui.q = ''; if (ui.searchFrom) { ui.exView = ui.searchFrom; ui.searchFrom = ''; } // a search ends when you go somewhere
+  ui.q = ''; // a search ends when you go somewhere
   if (view === 'calendar') { view = 'expenses'; ui.exView = 'calendar'; } // the calendar is a tab on the Bills page
   ui.view = view; render(); $('#view').scrollTop = 0; showBell(false);
 }
@@ -3405,8 +3444,9 @@ document.addEventListener('click', ev => {
   else if (act === 'cc-hist') openCardHistory(id);
   else if (act === 'cc-upd-del') deleteCardUpdate(id, el.dataset.p);
   else if (act === 'cc-pay-del') deleteCardPayment(id, el.dataset.p);
-  else if (act === 'notify') toggleNotify();
-  else if (act === 'exview') { ui.exView = el.dataset.v; ui.searchFrom = ''; render(); }
+  else if (act === 'notify') toggleNotify(el.dataset.kind);
+  else if (act === 'exview') { ui.exView = el.dataset.v; render(); }
+  else if (act === 'bell-show') { ui.bell = el.dataset.v; renderBell(); $('#bellPop').scrollTop = 0; $(`[data-act=bell-show][data-v=${ui.bell}]`).focus(); }
   else if (act === 'catview') { ui.catView = el.dataset.v; render(); }
   else if (act === 'cal') {
     const dir = +el.dataset.dir, m = ui.calMonth;
@@ -3451,19 +3491,16 @@ document.addEventListener('click', ev => {
   }
 });
 
-$('#bellBtn').addEventListener('click', () => showBell($('#bellPop').hidden));
+$('#bellBtn').addEventListener('click', () => {
+  const open = $('#bellPop').hidden;
+  if (open) { ui.bell = 'all'; renderBell(); } // always opens on everything, so a filter can't hide a bill later
+  showBell(open);
+});
 
 document.addEventListener('input', ev => {
   const t = ev.target;
   if (t.id === 'balInput') { state.settings.balance = t.value; save(); updateBalance(); }
   else if (t.id === 'listSearch') { ui.q = t.value; rerenderKeepFocus('listSearch'); }
-  else if (t.id === 'globalSearch') {
-    // results show in All bills, which has every bill (paused ones and any month); clearing it goes back to the tab you were on
-    ui.q = t.value; ui.view = 'expenses';
-    if (ui.q.trim()) { ui.searchFrom ||= ui.exView; ui.exView = 'list'; ui.cat = ui.freq = ''; }
-    else if (ui.searchFrom) { ui.exView = ui.searchFrom; ui.searchFrom = ''; }
-    rerenderKeepFocus('globalSearch');
-  }
   else if (t.id === 'sSoon') { const v = Math.min(60, Math.max(1, parseInt(t.value) || 7)); state.settings.soonDays = v; save(); renderBell(); }
 });
 document.addEventListener('change', ev => {
@@ -3480,7 +3517,6 @@ function rerenderKeepFocus(id) {
   const el = document.getElementById(id), pos = el.selectionStart;
   render();
   const again = document.getElementById(id);
-  if (id === 'globalSearch') again.value = ui.q;
   again.focus(); again.setSelectionRange(pos, pos);
 }
 
@@ -3490,7 +3526,7 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape' && !$('#bellPop').hidden) { showBell(false); $('#bellBtn').focus(); return; }
   if (isTyping() || ev.ctrlKey || ev.altKey || ev.metaKey) return; // Ctrl+N and the like belong to the browser
   if (ev.key === 'n' || ev.key === 'N') { ev.preventDefault(); openForm(); }
-  else if (ev.key === '/') { ev.preventDefault(); $('#globalSearch').focus(); }
+  else if (ev.key === '/') { ev.preventDefault(); $('#listSearch')?.focus(); }
 });
 
 // ---------------------------------------------------------------- boot
@@ -3523,12 +3559,12 @@ setInterval(updCheck, 3600e3);
   const t = today(), soon = unpaid(upcoming(t, addDays(t, 2))), cc = ccAlerts(2);
   if (soon.length) setTimeout(() => toast(`${soon.length} deduction${soon.length > 1 ? 's' : ''} due within 3 days`, true), 400);
   if (cc.length) setTimeout(() => toast(`${cc.length} credit card payment${cc.length > 1 ? 's' : ''} ${cc.some(x => x.s.late) ? 'late or ' : ''}due within 3 days`, true), 700);
-  notifyCards();
+  sendReminders();
 }
-// re-render when the date rolls over while the app stays open (and send that day's card reminders)
+// re-render when the date rolls over while the app stays open (and send that day's reminders)
 let lastDay = toISO(today()), oldDay = false; // oldDay: the page still shows yesterday (you were busy in it)
 setInterval(() => {
   const d = toISO(today());
-  if (d !== lastDay) { lastDay = d; oldDay = true; planAdded = []; adopt(); save(); tellPlans(); keepDaily(); notifyCards(); }
+  if (d !== lastDay) { lastDay = d; oldDay = true; planAdded = []; adopt(); save(); tellPlans(); keepDaily(); sendReminders(); }
   if (oldDay && !isTyping() && !$$('dialog.modal').some(x => x.open)) { oldDay = false; render(); }
 }, 60000);

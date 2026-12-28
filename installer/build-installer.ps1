@@ -40,7 +40,7 @@ Get-ChildItem $app -Recurse -File | ForEach-Object {
 
 $cscArgs = @('/nologo', '/target:winexe', '/optimize+', "/out:$out", "/win32icon:$ico",
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
-  '/r:System.Management.dll', '/r:Microsoft.CSharp.dll') + $res + @((Join-Path $PSScriptRoot 'Setup.cs'), $buildInfo)
+  '/r:System.Management.dll', '/r:Microsoft.CSharp.dll') + $res + @((Join-Path $PSScriptRoot 'Setup.cs'), (Join-Path $PSScriptRoot 'Reminders.cs'), $buildInfo)
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "Compile failed ($LASTEXITCODE)" }
 Remove-Item $work -Recurse -Force

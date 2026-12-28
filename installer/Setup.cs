@@ -210,6 +210,7 @@ class SetupForm : Form {
     string flags = "--app=\"" + url + "\" --user-data-dir=\"" + dataDir + "\" --window-size=1440,920 --no-first-run --no-default-browser-check --disable-sync --disable-extensions";
     foreach (var dir in new[] { desktop, startMenu }) MakeShortcut(Path.Combine(dir, "RECUR.lnk"), edgePath, flags, appDir, ico);
     tick("Creating shortcuts");
+    try { Reminders.Allow(dataDir); } catch { } // not worth failing the install: Settings says when reminders are blocked
 
     string uninstaller = Path.Combine(installDir, "uninstall.ps1");
     string ps = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + uninstaller + "\" -AppId \"" + AppId +

@@ -321,7 +321,7 @@ const Exporter = (() => {
       .li { display: flex; gap: 6px; padding: 1.9px 0; font-size: 9.8px; }
       .li .d { flex: none; width: 15px; text-align: right; color: #5F5F5F; }
       .li .n { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .li .ok { flex: none; color: #0C7440; font-weight: 800; }
+      .li .ok { flex: none; color: #1F6B45; font-weight: 800; }
       .li .a { flex: none; margin-left: auto; }
       .year { break-inside: avoid; }
       .ykey { display: flex; gap: 14px; font-size: 9.5px; margin-bottom: 6px; }
@@ -332,11 +332,11 @@ const Exporter = (() => {
       .yc > span.now { color: #1A1A1A; font-weight: 800; }
       .yb { height: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 2px; }
       .yb > div { width: 15px; display: flex; flex-direction: column; border-radius: 3px 3px 0 0; overflow: hidden; }
-      .yb .in i, .ykey .in { background: #2DD27A; }
+      .yb .in i, .ykey .in { background: #62C08D; }
       .b { background: #A47BFF; } .x { background: #FF7A5C; }
       .yb i.lite, .yc.fut .yb i { opacity: .42; }
       tr.plan td { color: #5F5F5F; }
-      .neg { color: #B3202A; } .pos { color: #0C7440; }
+      .neg { color: #B3202A; } .pos { color: #1F6B45; }
       .empty { color: #5F5F5F; }
       footer { margin-top: 12px; font-size: 9px; color: #5F5F5F; text-align: center; }
     </style></head><body>
