@@ -46,7 +46,7 @@ $zip = Join-Path $rel 'RECUR.zip'
 Copy-Item (Join-Path $root 'dist\RECUR\RECUR Setup.exe') $exe -Force
 Copy-Item (Join-Path $root 'dist\RECUR.zip') $zip -Force
 
-$tag = "v$Version"
+$tag = $Version   # no "v": every release on GitHub is tagged like 1.4.0, and latest.json links to that tag
 # latest.json: the update check's backup source (see app\update.js). Push it AFTER the release is published.
 if ($repoNow) {
   $latest = [ordered]@{ version = $Version; exe = "https://github.com/$repoNow/releases/download/$tag/RECUR-Setup.exe" } | ConvertTo-Json

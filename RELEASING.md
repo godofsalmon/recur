@@ -30,7 +30,7 @@ the version, with a **Check now** button. Only the version number is fetched. No
    powershell -ExecutionPolicy Bypass -File .\installer\release.ps1 -Version 1.1.0
    ```
 
-3. Follow the steps it prints: open GitHub's *new release* page, use the tag `v1.1.0`,
+3. Follow the steps it prints: open GitHub's *new release* page, use the tag `1.1.0` (no "v"),
    attach `dist\release\RECUR-Setup.exe` and `dist\release\RECUR.zip`, then click **Publish release**.
    Drafts and pre-releases are ignored by the update check.
 4. **After** publishing, commit and push the changed `app\version.js` and `latest.json`.
