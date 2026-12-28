@@ -49,5 +49,5 @@ const Updater = (() => {
   const hidden = () => localStorage.getItem(HIDE) === info?.version;
   const hide = () => { if (info) localStorage.setItem(HIDE, info.version); };
 
-  return { repo, current, check, available, hidden, hide, get info() { return info; }, get status() { return status; }, newer };
+  return { repo, current, check, available, hidden, hide, get info() { return info; }, get status() { return status; } };
 })();

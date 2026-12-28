@@ -3,7 +3,6 @@
    PDF report (opens the print window; choose "Save as PDF").
    Uses the state, date and money helpers from app.js. */
 const Exporter = (() => {
-  const round2 = n => Math.round(n * 100) / 100;
   const statusOf = e => (!e.active ? 'Paused' : isEnded(e) ? 'Ended' : 'Active');
   const byNextDue = (a, b) => (nextDue(a)?.getTime() ?? Infinity) - (nextDue(b)?.getTime() ?? Infinity);
 
@@ -39,11 +38,6 @@ const Exporter = (() => {
       rows.push({ label: s.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }), count: inMonth.length, total: sumOf(inMonth) });
     }
     return rows;
-  }
-  function download(blob, filename) {
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: filename });
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
 
   // ======================================================== ZIP (stored, no compression)
@@ -127,26 +121,25 @@ const Exporter = (() => {
   function stylesXml() {
     const font = (x = '') => `<font>${x}<sz val="11"/><name val="Calibri"/></font>`;
     const solid = rgb => `<fill><patternFill patternType="solid"><fgColor rgb="${rgb}"/><bgColor indexed="64"/></patternFill></fill>`;
-    const side = n => `<${n} style="thin"><color rgb="FF1D1D1B"/></${n}>`;
-    const xf = (num, fontId, fillId, border, extra = '') =>
-      `<xf numFmtId="${num}" fontId="${fontId}" fillId="${fillId}" borderId="${border}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"${extra}`;
+    const xf = (num, fontId, fillId, extra = '') =>
+      `<xf numFmtId="${num}" fontId="${fontId}" fillId="${fillId}" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"${extra}`;
     return `${HEAD}<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
       + `<numFmts count="2"><numFmt numFmtId="164" formatCode="${xe(moneyFormat())}"/><numFmt numFmtId="165" formatCode="ddd, mmm d, yyyy"/></numFmts>`
-      + `<fonts count="5">${font()}${font('<b/><color rgb="FFF8F5EF"/>')}${font('<b/>')}<font><b/><sz val="16"/><name val="Calibri"/></font><font><i/><sz val="10"/><color rgb="FF5C574E"/><name val="Calibri"/></font></fonts>`
-      + `<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${solid('FF1D1D1B')}${solid('FFEAC119')}</fills>`
-      + `<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${side('left')}${side('right')}${side('top')}${side('bottom')}<diagonal/></border></borders>`
+      + `<fonts count="5">${font()}${font('<b/><color rgb="FFFFFFFF"/>')}${font('<b/>')}<font><b/><sz val="16"/><name val="Calibri"/></font><font><sz val="10"/><color rgb="FF5F5F5F"/><name val="Calibri"/></font></fonts>`
+      + `<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${solid('FF2B2B2B')}${solid('FFFFC93C')}</fills>`
+      + `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>`
       + `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>`
       + `<cellXfs count="10">`
       + `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>`
-      + `${xf(0, 1, 2, 1)}/>`                                                 // 1 header
-      + `${xf(164, 0, 0, 0)}/>`                                               // 2 money
-      + `${xf(165, 0, 0, 0, ' applyAlignment="1"')}><alignment horizontal="left"/></xf>` // 3 date
-      + `${xf(0, 2, 3, 1)}/>`                                                 // 4 total label
-      + `${xf(164, 2, 3, 1)}/>`                                               // 5 total money
-      + `${xf(0, 3, 0, 0)}/>`                                                 // 6 title
-      + `${xf(0, 4, 0, 0)}/>`                                                 // 7 subtitle
-      + `${xf(1, 0, 0, 0)}/>`                                                 // 8 integer
-      + `${xf(0, 2, 0, 0)}/>`                                                 // 9 section heading
+      + `${xf(0, 1, 2)}/>`                                                 // 1 header
+      + `${xf(164, 0, 0)}/>`                                               // 2 money
+      + `${xf(165, 0, 0, ' applyAlignment="1"')}><alignment horizontal="left"/></xf>` // 3 date
+      + `${xf(0, 2, 3)}/>`                                                 // 4 total label
+      + `${xf(164, 2, 3)}/>`                                               // 5 total money
+      + `${xf(0, 3, 0)}/>`                                                 // 6 title
+      + `${xf(0, 4, 0)}/>`                                                 // 7 subtitle
+      + `${xf(1, 0, 0)}/>`                                                 // 8 integer
+      + `${xf(0, 2, 0)}/>`                                                 // 9 section heading
       + `</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
   }
 
@@ -172,8 +165,8 @@ const Exporter = (() => {
     // Sheet 1 — expenses
     const sorted = [...list].sort(byNextDue);
     const r1 = [
-      [{ v: 'RECUR — Recurring expenses', s: S.title }],
-      [{ v: `Exported ${stamp} · ${sorted.length} expense${sorted.length === 1 ? '' : 's'} · ${state.settings.currency}`, s: S.sub }],
+      [{ v: 'RECUR — Recurring bills', s: S.title }],
+      [{ v: `Exported ${stamp} · ${count(sorted.length, 'bill')} · ${state.settings.currency}`, s: S.sub }],
       [],
       ['Name', 'Category', 'Amount', 'Repeats', 'Next deduction', 'Days until', 'Per month', 'Per year', 'Autopay', 'Paid from', 'Status', 'Repeats from', 'End date', 'Notes', 'Amount varies'].map(v => ({ v, s: S.head })),
     ];
@@ -184,13 +177,13 @@ const Exporter = (() => {
         fromISO(e.start), e.end ? fromISO(e.end) : '', e.notes, e.varies ? 'Yes (amount is an estimate)' : 'No']);
     });
     const f1 = 5, l1 = 4 + sorted.length, mTot = round2(sorted.reduce((s, e) => s + monthlyEq(e), 0));
-    r1.push([{ v: 'TOTAL', s: S.tot }, ...T(5), { v: mTot, f: `SUM(G${f1}:G${l1})`, s: S.totMoney }, { v: round2(sorted.reduce((s, e) => s + round2(monthlyEq(e) * 12), 0)), f: `SUM(H${f1}:H${l1})`, s: S.totMoney }]);
+    r1.push([{ v: 'Total', s: S.tot }, ...T(5), { v: mTot, f: `SUM(G${f1}:G${l1})`, s: S.totMoney }, { v: round2(sorted.reduce((s, e) => s + round2(monthlyEq(e) * 12), 0)), f: `SUM(H${f1}:H${l1})`, s: S.totMoney }]);
 
     // Sheet 2 — schedule
     const items = schedule(list, a, b);
     const r2 = [
-      [{ v: `Deduction schedule — next ${months} month${months === 1 ? '' : 's'}`, s: S.title }],
-      [{ v: `${fmtLong(a)} – ${fmtLong(b)} · ${items.length} deduction${items.length === 1 ? '' : 's'}`, s: S.sub }],
+      [{ v: `Deduction schedule — next ${count(months, 'month')}`, s: S.title }],
+      [{ v: `${fmtLong(a)} – ${fmtLong(b)} · ${count(items.length, 'deduction')}`, s: S.sub }],
       [],
       ['Date', 'Name', 'Category', 'Amount', 'Running total', 'Paid from', 'Autopay', 'Repeats', 'Status', 'Amount is'].map(v => ({ v, s: S.head })),
     ];
@@ -200,7 +193,7 @@ const Exporter = (() => {
       run = round2(run + amt);
       r2.push([d, e.name, e.category, { v: amt, s: S.money }, { v: run, f: `SUM($D$5:D${5 + i})`, s: S.money }, e.account, e.autopay ? 'Yes' : 'No', FREQS[e.freq].label, isMarkedPaid(e, d) ? 'Paid' : 'Due', isEstimate(e, d) ? 'Estimate' : 'Actual']);
     });
-    if (items.length) r2.push([{ v: 'TOTAL', s: S.tot }, ...T(2), { v: run, f: `SUM(D5:D${4 + items.length})`, s: S.totMoney }]);
+    if (items.length) r2.push([{ v: 'Total', s: S.tot }, ...T(2), { v: run, f: `SUM(D5:D${4 + items.length})`, s: S.totMoney }]);
     else r2.push(['Nothing scheduled in this period.']);
 
     // Sheet 3 — summary
@@ -210,115 +203,164 @@ const Exporter = (() => {
     const fm = r3.length + 1;
     months_.forEach(m => r3.push([m.label, m.count, { v: round2(m.total), s: S.money }]));
     const lm = r3.length;
-    r3.push([{ v: 'TOTAL', s: S.tot }, { v: items.length, f: `SUM(B${fm}:B${lm})`, s: S.tot }, { v: round2(sumOf(items)), f: `SUM(C${fm}:C${lm})`, s: S.totMoney }]);
-    r3.push([], [{ v: 'BY CATEGORY (active expenses)', s: S.section }], ['Category', 'Items', 'Per month', 'Per year'].map(v => ({ v, s: S.head })));
+    r3.push([{ v: 'Total', s: S.tot }, { v: items.length, f: `SUM(B${fm}:B${lm})`, s: S.tot }, { v: round2(sumOf(items)), f: `SUM(C${fm}:C${lm})`, s: S.totMoney }]);
+    r3.push([], [{ v: 'BY CATEGORY (active bills)', s: S.section }], ['Category', 'Items', 'Per month', 'Per year'].map(v => ({ v, s: S.head })));
     const fc = r3.length + 1;
     cats.forEach(([c, x]) => r3.push([c, x.items, { v: round2(x.monthly), s: S.money }, { v: round2(x.monthly * 12), s: S.money }]));
     const lc = r3.length;
-    if (cats.length) r3.push([{ v: 'TOTAL', s: S.tot }, { v: cats.reduce((s, [, x]) => s + x.items, 0), f: `SUM(B${fc}:B${lc})`, s: S.tot },
+    if (cats.length) r3.push([{ v: 'Total', s: S.tot }, { v: cats.reduce((s, [, x]) => s + x.items, 0), f: `SUM(B${fc}:B${lc})`, s: S.tot },
       { v: round2(cats.reduce((s, [, x]) => s + x.monthly, 0)), f: `SUM(C${fc}:C${lc})`, s: S.totMoney },
       { v: round2(cats.reduce((s, [, x]) => s + x.monthly * 12, 0)), f: `SUM(D${fc}:D${lc})`, s: S.totMoney }]);
 
     return workbookBlob([
-      { name: 'Expenses', rows: r1, cols: [28, 18, 13, 16, 20, 11, 13, 13, 10, 20, 10, 20, 20, 40, 24], freeze: 4, filter: `A4:O${l1}` },
+      { name: 'Bills', rows: r1, cols: [28, 18, 13, 16, 20, 11, 13, 13, 10, 20, 10, 20, 20, 40, 24], freeze: 4, filter: `A4:O${l1}` },
       { name: 'Schedule', rows: r2, cols: [20, 28, 18, 13, 15, 20, 10, 16, 10, 11], freeze: 4, filter: items.length ? `A4:J${4 + items.length}` : '' },
       { name: 'Summary', rows: r3, cols: [30, 12, 15, 15] },
     ]);
   }
 
   // ======================================================== PDF (print) report
+  // Money in and out, January to December of this year. Covers everything in RECUR, not just the
+  // bills picked for the report. Months still to come only have what's scheduled, so they're lighter.
+  function yearMoney() {
+    const t = today(), y = t.getFullYear();
+    return Array.from({ length: 12 }, (_, i) => {
+      const a = new Date(y, i, 1), z = endOfMonth(a), k = toISO(a).slice(0, 7), list = billsInSpan(a, z);
+      const bills = sumOf(list), exp = spendSum(state.spend.filter(s => spendKey(s) === k));
+      const due = i < t.getMonth() ? 0 : sumOf(expected(a, z)), got = spendSum(earnInMonth(k)), out = round2(bills + exp);
+      return { a, bills, exp, out, got, due, inn: round2(got + due), left: round2(got + due - out), est: anyEstimate(list), now: i === t.getMonth(), future: i > t.getMonth() };
+    });
+  }
+  function yearSection() {
+    const rows = yearMoney(), y = rows[0].a.getFullYear(), withIn = state.earn.length + state.plans.length > 0;
+    if (!rows.some(r => r.out || r.inn)) return '';
+    const sum = f => round2(rows.reduce((s, r) => s + r[f], 0)), est = rows.some(r => r.est) ? '~' : '';
+    const amt = (v, q = '') => (v ? esc(q + money(v)) : '—');
+    const left = (v, q) => `<span class="${v < 0 ? 'neg' : 'pos'}">${q}${v < 0 ? '−' : '+'}${esc(money(Math.abs(v)))}</span>`;
+    const max = Math.max(...rows.map(r => Math.max(r.out, r.inn))) || 1, h = v => `height:${(v / max * 100).toFixed(2)}%`;
+    const bars = rows.map(r => `<div class="yc${r.future ? ' fut' : ''}"><div class="yb">
+        ${withIn ? `<div class="in" style="${h(r.inn)}"><i class="lite" style="flex:${r.due}"></i><i style="flex:${r.got}"></i></div>` : ''}
+        <div class="out" style="${h(r.out)}"><i class="x" style="flex:${r.exp}"></i><i class="b" style="flex:${r.bills}"></i></div></div>
+      <span${r.now ? ' class="now"' : ''}>${monShort(r.a)}</span></div>`).join('');
+    const body = rows.map(r => `<tr class="${r.future ? 'plan' : ''}"><td><b>${esc(r.a.toLocaleDateString(undefined, { month: 'long' }))}</b>${r.now ? ' <span class="note">This month</span>' : r.future ? ' <span class="note">Planned</span>' : ''}</td>
+      ${withIn ? `<td class="num">${amt(r.inn)}</td>` : ''}<td class="num">${amt(r.bills, r.est ? '~' : '')}</td><td class="num">${amt(r.exp)}</td><td class="num">${amt(r.out, r.est ? '~' : '')}</td>
+      ${withIn ? `<td class="num"><b>${r.inn || r.out ? left(r.left, r.est ? '~' : '') : '—'}</b></td>` : ''}</tr>`).join('');
+    return `<section class="year"><h2>${withIn ? 'Money in and out' : 'Money out'}, ${y}<small>All bills${withIn ? ', expenses and earnings' : ' and expenses'}${rows.some(r => r.future) ? ' · months still to come are planned amounts' : ''}</small></h2>
+      <div class="ykey">${withIn ? '<span><i class="in"></i>Money in</span>' : ''}<span><i class="b"></i>Bills</span><span><i class="x"></i>Expenses</span></div>
+      <div class="ychart">${bars}</div>
+      <table><thead><tr><th>Month</th>${withIn ? '<th class="num">Money in</th>' : ''}<th class="num">Bills</th><th class="num">Expenses</th><th class="num">Total out</th>${withIn ? '<th class="num">Left over</th>' : ''}</tr></thead>
+        <tbody>${body}</tbody><tfoot><tr><td>${y} total</td>${withIn ? `<td class="num">${esc(money(sum('inn')))}</td>` : ''}<td class="num">${esc(est + money(sum('bills')))}</td><td class="num">${esc(money(sum('exp')))}</td><td class="num">${esc(est + money(sum('out')))}</td>${withIn ? `<td class="num">${left(sum('left'), est)}</td>` : ''}</tr></tfoot></table></section>`;
+  }
+  // Laid out like a plain statement: thin lines, little ink, months side by side so it stays short
   function reportHTML(list, months) {
     const t = today(), { a, b } = period(months);
     const sorted = [...list].sort(byNextDue);
-    const active = list.filter(e => e.active && !isEnded(e));
-    const monthly = active.reduce((s, e) => s + monthlyEq(e), 0);
+    const live = e => e.active && !isEnded(e), active = list.filter(live);
+    const monthly = active.reduce((s, e) => s + monthlyEq(e), 0), q = active.some(e => e.varies) ? '~' : ''; // ~ = has estimates in it
     const items = schedule(list, a, b);
-    const cats = byCategory(active), maxCat = cats[0]?.[1].monthly || 1;
-    const tag = c => `<span class="tag" style="${tagStyle(c)}">${esc(c)}</span>`;
+    const cats = byCategory(active);
+    const oneLine = s => (s.length <= 18 ? ' class="nw"' : ''); // short names stay on one line, long ones may wrap
+    const dot = c => `<i class="dot" style="background:${catColor(c)}"></i>`;
 
-    let curMonth = '', sched = '';
-    const subtotals = {};
-    items.forEach(({ d, e }) => { const k = `${d.getFullYear()}-${d.getMonth()}`; subtotals[k] = (subtotals[k] || 0) + amtFor(e, d); });
-    items.forEach(({ e, d }) => {
-      const k = `${d.getFullYear()}-${d.getMonth()}`;
-      if (k !== curMonth) {
-        curMonth = k;
-        sched += `<tr class="month"><td colspan="4">${esc(d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</td><td class="num">${esc(money(subtotals[k]))}</td></tr>`;
-      }
-      sched += `<tr><td class="mono">${esc(d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))}</td><td><b>${esc(e.name)}</b>${isMarkedPaid(e, d) ? ' <span class="paid">PAID</span>' : ''}</td><td>${tag(e.category)}</td><td>${esc(e.account || '—')}${e.autopay ? ' <span class="auto">AUTO</span>' : ''}</td><td class="num">${esc(amtText(e, d))}</td></tr>`;
-    });
+    const groups = []; // the schedule, month by month
+    for (const x of items) {
+      const k = `${x.d.getFullYear()}-${x.d.getMonth()}`;
+      if (groups.at(-1)?.k !== k) groups.push({ k, d: x.d, items: [] });
+      groups.at(-1).items.push(x);
+    }
 
-    const expRows = sorted.map(e => {
+    const billRows = sorted.map(e => {
       const d = nextDue(e);
-      return `<tr class="${e.active && !isEnded(e) ? '' : 'off'}"><td><b>${esc(e.name)}</b>${e.notes ? `<div class="note">${esc(e.notes)}</div>` : ''}</td><td>${tag(e.category)}</td>
-        <td>${esc(FREQS[e.freq].label)}${e.autopay ? ' <span class="auto">AUTO</span>' : ''}</td><td class="mono">${d ? esc(fmtLong(d)) : esc(statusOf(e))}</td>
+      return `<tr class="${live(e) ? '' : 'off'}"><td><b>${esc(e.name)}</b>${e.notes ? `<div class="note">${esc(e.notes)}</div>` : ''}</td><td${oneLine(e.category)}>${dot(e.category)}${esc(e.category)}</td>
+        <td class="nw">${esc(FREQS[e.freq].label)}</td><td${oneLine(e.account || '')}>${esc(e.account || '—')}</td><td>${e.autopay ? 'Auto' : 'Manual'}</td><td class="nw">${d ? esc(fmtLong(d)) : esc(statusOf(e))}</td>
         <td class="num">${esc(e.varies ? `~${money(estimateOf(e))}` : money(e.amount))}</td><td class="num">${esc(`${e.varies ? '~' : ''}${money(monthlyEq(e))}`)}</td></tr>`;
     }).join('');
+    const monthBlocks = groups.map(g => `<div class="m"><div class="mh"><span>${esc(g.d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</span><span>${esc(sumText(g.items))}</span></div>
+      ${g.items.map(({ e, d }) => `<div class="li"><span class="d">${d.getDate()}</span><span class="n">${esc(e.name)}</span>${isMarkedPaid(e, d) ? '<span class="ok">✓ Paid</span>' : ''}<span class="a">${esc(amtText(e, d))}</span></div>`).join('')}</div>`).join('');
 
-    const stat = (k, v, y) => `<div class="stat${y ? ' y' : ''}"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`;
+    const stat = (k, v, hero) => `<div${hero ? ' class="hero"' : ''}><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`;
     return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>RECUR report ${toISO(t)}</title><style>
-      @page { size: A4; margin: 13mm 12mm; }
+      @page { size: A4; margin: 12mm; }
       * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       ${fontFaces()}
-      body { margin: 0; font-family: "Open Sans", "Segoe UI", Arial, sans-serif; color: #1D1D1B; font-size: 10.5px; }
-      .mono, .num { font-family: "JetBrains Mono", Consolas, monospace; }
-      header { display: flex; justify-content: space-between; align-items: center; background: #EAC119; border: 2.5px solid #1D1D1B; box-shadow: 4px 4px 0 #1D1D1B; padding: 12px 14px; margin: 0 4px 16px 0; }
-      .brand { display: flex; align-items: center; gap: 10px; font-weight: 900; font-size: 20px; letter-spacing: .5px; }
-      .logo { width: 30px; height: 32px; display: block; }
-      h1 { margin: 2px 0 0; font-size: 11px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
-      .meta { text-align: right; font-family: "JetBrains Mono", Consolas, monospace; font-size: 10px; line-height: 1.5; }
-      .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 6px; }
-      .stat { border: 2px solid #1D1D1B; box-shadow: 3px 3px 0 #1D1D1B; padding: 8px 10px; }
-      .stat.y { background: #EAC119; }
-      .stat .k { font-size: 8.5px; font-weight: 900; letter-spacing: .8px; text-transform: uppercase; }
-      .stat .v { font-family: "JetBrains Mono", Consolas, monospace; font-weight: 700; font-size: 16px; margin-top: 4px; }
-      h2 { font-size: 12.5px; font-weight: 900; text-transform: uppercase; letter-spacing: .3px; border-bottom: 2.5px solid #1D1D1B; padding-bottom: 4px; margin: 20px 0 8px; break-after: avoid; }
-      h2 small { font-family: "JetBrains Mono", Consolas, monospace; font-weight: 400; text-transform: none; font-size: 9.5px; color: #5C574E; margin-left: 6px; }
-      table { width: 100%; border-collapse: collapse; border: 2px solid #1D1D1B; }
-      th { background: #1D1D1B; color: #F8F5EF; text-align: left; font-size: 8.5px; letter-spacing: .8px; text-transform: uppercase; padding: 6px 8px; }
-      td { padding: 5px 8px; border-bottom: 1px solid #1D1D1B; vertical-align: top; }
+      body { margin: 0; font: 500 10.5px/1.45 "Open Sans", "Segoe UI", Arial, sans-serif; color: #1A1A1A; font-variant-numeric: tabular-nums; }
+      b { font-weight: 700; }
+      header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 11px; border-bottom: 2px solid #1A1A1A; }
+      .brand { display: flex; align-items: center; gap: 10px; }
+      .logo { width: 32px; height: 34px; display: block; }
+      h1 { margin: 0; font-size: 17px; font-weight: 800; line-height: 1.2; }
+      .meta { text-align: right; font-size: 9.5px; color: #5F5F5F; }
+      .stats { display: flex; align-items: flex-end; gap: 34px; padding: 13px 0 12px; }
+      .k { color: #5F5F5F; font-weight: 600; }
+      .v { font-size: 14px; font-weight: 800; white-space: nowrap; }
+      .hero { margin-right: auto; }
+      .hero .v { font-size: 29px; line-height: 1.15; }
+      .split { display: flex; height: 9px; border-radius: 9px; overflow: hidden; gap: 2px; }
+      .legend { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px 20px; padding-top: 8px; font-size: 9.5px; }
+      .legend div { display: flex; }
+      .legend span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .legend b { margin-left: auto; padding-left: 6px; }
+      .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; }
+      h2 { font-size: 13px; font-weight: 800; margin: 16px 0 4px; break-after: avoid; }
+      h2 small { font-weight: 500; font-size: 10px; color: #5F5F5F; margin-left: 6px; }
+      table { width: 100%; border-collapse: collapse; }
+      th { text-align: left; font-size: 9.5px; font-weight: 700; color: #5F5F5F; padding: 3px 6px; border-bottom: 1px solid #1A1A1A; white-space: nowrap; }
+      td { padding: 3.6px 6px; border-bottom: 1px solid #E6E6E6; overflow-wrap: anywhere; }
+      th:first-child, td:first-child { padding-left: 0; }
+      th:last-child, td:last-child { padding-right: 0; }
       tr { break-inside: avoid; }
       .num { text-align: right; white-space: nowrap; }
-      th.num { font-family: inherit; }
+      .nw { white-space: nowrap; }
       tfoot { display: table-row-group; } /* totals once at the end, not on every page */
-      tfoot td { background: #EAC119; font-weight: 800; border-top: 2px solid #1D1D1B; }
-      .tag { display: inline-block; border: 1.2px solid #1D1D1B; padding: 0 5px; font-size: 8.5px; font-weight: 800; text-transform: uppercase; white-space: nowrap; }
-      .auto { display: inline-block; background: #1D1D1B; color: #F8F5EF; font-size: 7.5px; font-weight: 900; padding: 0 4px; margin-left: 3px; }
-      .paid { display: inline-block; background: #245E55; color: #F8F5EF; border: 1.2px solid #1D1D1B; font-size: 7.5px; font-weight: 900; padding: 0 4px; margin-left: 4px; }
-      .note { font-family: "JetBrains Mono", Consolas, monospace; font-size: 9px; color: #5C574E; margin-top: 1px; }
-      tr.off td { color: #6E695F; }
-      tr.month td { background: #EAE4DA; font-weight: 900; text-transform: uppercase; letter-spacing: .4px; border-top: 2px solid #1D1D1B; }
-      .bar { height: 10px; border: 1.5px solid #1D1D1B; background: #E3DCD0; width: 160px; }
-      .bar span { display: block; height: 100%; border-right: 1.5px solid #1D1D1B; }
-      .empty { font-family: "JetBrains Mono", Consolas, monospace; color: #5C574E; }
-      footer { margin-top: 18px; font-family: "JetBrains Mono", Consolas, monospace; font-size: 9px; color: #5C574E; text-align: center; }
+      tfoot td { font-weight: 800; border-bottom: 0; border-top: 1px solid #1A1A1A; }
+      .note { font-size: 9.5px; color: #5F5F5F; }
+      tr.off td { color: #6B6B6B; }
+      .months { columns: 3; column-gap: 22px; }
+      .m { break-inside: avoid; margin-bottom: 12px; }
+      .mh { display: flex; justify-content: space-between; font-weight: 800; border-bottom: 1px solid #1A1A1A; padding-bottom: 3px; margin-bottom: 2px; }
+      .li { display: flex; gap: 6px; padding: 1.9px 0; font-size: 9.8px; }
+      .li .d { flex: none; width: 15px; text-align: right; color: #5F5F5F; }
+      .li .n { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .li .ok { flex: none; color: #0C7440; font-weight: 800; }
+      .li .a { flex: none; margin-left: auto; }
+      .year { break-inside: avoid; }
+      .ykey { display: flex; gap: 14px; font-size: 9.5px; margin-bottom: 6px; }
+      .ykey i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+      .ychart { display: flex; border-bottom: 1px solid #1A1A1A; margin-bottom: 20px; height: 120px; }
+      .yc { flex: 1; position: relative; }
+      .yc > span { position: absolute; top: 100%; left: 0; right: 0; padding-top: 3px; text-align: center; font-size: 9px; color: #5F5F5F; }
+      .yc > span.now { color: #1A1A1A; font-weight: 800; }
+      .yb { height: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 2px; }
+      .yb > div { width: 15px; display: flex; flex-direction: column; border-radius: 3px 3px 0 0; overflow: hidden; }
+      .yb .in i, .ykey .in { background: #2DD27A; }
+      .b { background: #A47BFF; } .x { background: #FF7A5C; }
+      .yb i.lite, .yc.fut .yb i { opacity: .42; }
+      tr.plan td { color: #5F5F5F; }
+      .neg { color: #B3202A; } .pos { color: #0C7440; }
+      .empty { color: #5F5F5F; }
+      footer { margin-top: 12px; font-size: 9px; color: #5F5F5F; text-align: center; }
     </style></head><body>
-      <header><div><div class="brand"><img class="logo" src="${new URL('tock-head.svg', document.baseURI).href}" alt="">RECUR</div><h1>Recurring expenses report</h1></div>
+      <header><div class="brand"><img class="logo" src="${new URL('tock-head.svg', document.baseURI).href}" alt=""><div><h1>Bills report</h1>RECUR</div></div>
         <div class="meta">Generated ${esc(fmtLong(t))}<br>Schedule: ${esc(fmtLong(a))} – ${esc(fmtLong(b))}<br>Currency: ${esc(state.settings.currency)}</div></header>
-      <div class="stats">${stat('Monthly cost', money(monthly), true)}${stat('Yearly cost', money(monthly * 12))}${stat('Active expenses', String(active.length))}${stat(`Due next ${months} mo`, money(sumOf(items)))}</div>
+      <div class="stats">${stat('Monthly cost', q + money(monthly), true)}${stat('Yearly cost', q + money(monthly * 12))}${stat('Active bills', String(active.length))}${stat(months === 1 ? 'Due next month' : `Due next ${months} months`, sumText(items))}</div>
+      ${monthly > 0 ? `<div class="split">${cats.filter(([, x]) => x.monthly > 0).map(([c, x]) => `<i style="flex:${x.monthly / monthly * 100};background:${catColor(c)}"></i>`).join('')}</div>` : ''}
+      ${cats.length ? `<div class="legend">${cats.map(([c, x]) => `<div><span>${dot(c)}${esc(c)}</span><b>${esc(money(x.monthly))}</b></div>`).join('')}</div>` : ''}
 
-      <h2>Recurring expenses <small>${sorted.length} item${sorted.length === 1 ? '' : 's'}</small></h2>
-      <table><thead><tr><th>Name</th><th>Category</th><th>Repeats</th><th>Next deduction</th><th class="num">Amount</th><th class="num">Per month</th></tr></thead>
-        <tbody>${expRows}</tbody><tfoot><tr><td colspan="5">Total per month (active)</td><td class="num">${esc(money(monthly))}</td></tr></tfoot></table>
+      <h2>Recurring bills<small>${count(sorted.length, 'bill')}</small></h2>
+      <table><thead><tr><th>Name</th><th>Category</th><th>Repeats</th><th>Paid from</th><th>Payment</th><th>Next deduction</th><th class="num">Amount</th><th class="num">Per month</th></tr></thead>
+        <tbody>${billRows}</tbody><tfoot><tr><td colspan="7">Total per month (active)</td><td class="num">${esc(q + money(monthly))}</td></tr></tfoot></table>
 
-      <h2>By category <small>monthly equivalent</small></h2>
-      ${cats.length ? `<table><thead><tr><th>Category</th><th class="num">Items</th><th></th><th class="num">Per month</th><th class="num">Per year</th></tr></thead><tbody>
-        ${cats.map(([c, x]) => `<tr><td>${tag(c)}</td><td class="num">${x.items}</td><td><div class="bar"><span style="width:${Math.max(3, (x.monthly / maxCat) * 100)}%;background:${catColor(c)}"></span></div></td><td class="num">${esc(money(x.monthly))}</td><td class="num">${esc(money(x.monthly * 12))}</td></tr>`).join('')}
-        </tbody></table>` : '<p class="empty">No active expenses.</p>'}
-
-      <h2>Deduction schedule <small>next ${months} month${months === 1 ? '' : 's'} · ${items.length} deduction${items.length === 1 ? '' : 's'}</small></h2>
-      ${items.length ? `<table><thead><tr><th>Date</th><th>Name</th><th>Category</th><th>Paid from</th><th class="num">Amount</th></tr></thead>
-        <tbody>${sched}</tbody><tfoot><tr><td colspan="4">Total</td><td class="num">${esc(money(sumOf(items)))}</td></tr></tfoot></table>` : '<p class="empty">Nothing scheduled in this period.</p>'}
+      <h2>Deduction schedule<small>${count(items.length, 'deduction')}${items.length ? ` · ${esc(sumText(items))}` : ''}</small></h2>
+      ${items.length ? `<div class="months">${monthBlocks}</div>` : '<p class="empty">Nothing scheduled in this period.</p>'}
+      ${yearSection()}
       <footer>RECUR · recurring expense tracker${list.some(e => e.varies) ? ' · ~ means an estimate (the amount varies)' : ''}</footer>
     </body></html>`;
   }
-
   // The app's bundled fonts, with absolute URLs so they load inside the print frame too
   function fontFaces() {
     const url = file => new URL(`fonts/${file}`, document.baseURI).href;
     const face = (fam, w, file) => `@font-face { font-family: "${fam}"; font-weight: ${w}; src: url("${url(file)}") format("woff2"); }`;
-    return [face('Open Sans', '300 800', 'OpenSans-latin.woff2'), face('Open Sans', '300 800', 'OpenSans-latin-ext.woff2'),
-      face('JetBrains Mono', '100 800', 'JetBrainsMono-latin.woff2'), face('JetBrains Mono', '100 800', 'JetBrainsMono-latin-ext.woff2')].join('\n');
+    return [face('Open Sans', '300 800', 'OpenSans-latin.woff2'), face('Open Sans', '300 800', 'OpenSans-latin-ext.woff2')].join('\n');
   }
 
   function printReport(list, months) {
@@ -341,7 +383,7 @@ const Exporter = (() => {
   }
 
   return {
-    xlsx(list, months) { download(buildXlsx(list, months), `recur-expenses-${toISO(today())}.xlsx`); },
+    xlsx(list, months) { downloadFile(buildXlsx(list, months), `recur-bills-${toISO(today())}.xlsx`); },
     pdf: printReport,
     reportHTML,
     countSchedule: (list, months) => { const { a, b } = period(months); return schedule(list, a, b).length; },

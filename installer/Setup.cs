@@ -3,7 +3,7 @@
 // with the C# compiler that ships with Windows (.NET Framework 4), so nothing extra is needed.
 //
 // Installs per-user (no admin prompt) to %LOCALAPPDATA%\Programs\RECUR:
-//   app\..., uninstall.ps1, recur-tock.ico + shortcuts on the Desktop and in the Start menu
+//   app\..., uninstall.ps1, recur-tock-red.ico + shortcuts on the Desktop and in the Start menu
 //   + an entry in Settings > Apps > Installed apps.
 // Your saved data lives in %LOCALAPPDATA%\RECUR (Edge profile) and is never touched by Setup.
 using System;
@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -39,9 +40,10 @@ static class Program {
 }
 
 class SetupForm : Form {
-  static readonly Color Mustard = Color.FromArgb(234, 193, 25);
-  static readonly Color Ink = Color.FromArgb(29, 29, 27);
-  static readonly Color Paper = Color.FromArgb(248, 245, 239);
+  // the app's own colours (see the top of app\app.css)
+  static readonly Color Ink = Color.FromArgb(26, 26, 26);
+  static readonly Color Muted = Color.FromArgb(95, 95, 95);
+  static readonly Color Page = Color.FromArgb(237, 237, 237);
 
   readonly string AppId = "RECUR";
   string installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "RECUR");
@@ -51,10 +53,11 @@ class SetupForm : Form {
   readonly string startMenu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
 
   readonly Label heading = new Label(), body = new Label(), status = new Label(), folder = new Label();
+  readonly Card card = new Card();
   readonly Bar bar = new Bar();
   readonly ToolTip tip = new ToolTip();
   readonly CheckBox openNow = new CheckBox();
-  readonly Button primary = new Button(), cancel = new Button(), change = new Button();
+  readonly LipButton primary = new LipButton(true), cancel = new LipButton(false), change = new LipButton(false);
   readonly BackgroundWorker worker = new BackgroundWorker { WorkerReportsProgress = true };
   string edgePath;
   enum Step { Welcome, Installing, Done, Failed }
@@ -75,38 +78,33 @@ class SetupForm : Form {
     MaximizeBox = false;
     StartPosition = FormStartPosition.CenterScreen;
     ClientSize = new Size(520, 330);
-    BackColor = Paper;
+    BackColor = Page;
     Font = new Font("Segoe UI", 9.75f);
     AutoScaleMode = AutoScaleMode.Dpi;
 
-    using (var s = Res("recur-tock.ico")) if (s != null) Icon = new Icon(s);
+    using (var s = Res("recur-tock-red.ico")) if (s != null) Icon = new Icon(s);
 
-    // header band: Tock + title
-    var header = new Panel { Dock = DockStyle.Top, Height = 92, BackColor = Mustard };
-    header.Paint += (o, e) => e.Graphics.FillRectangle(new SolidBrush(Ink), 0, header.Height - 3, header.Width, 3);
-    var logo = new PictureBox { Location = new Point(22, 14), Size = new Size(62, 62), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Transparent };
+    // Tock + title on the grey page, then everything else on one white card, with the buttons below it
+    var logo = new PictureBox { Location = new Point(24, 14), Size = new Size(60, 60), SizeMode = PictureBoxSizeMode.Zoom };
     using (var s = Res("payload/app/icon.png")) if (s != null) logo.Image = Image.FromStream(s);
-    var title = new Label { Text = "RECUR", Location = new Point(96, 18), AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI", 20f, FontStyle.Bold), BackColor = Color.Transparent };
-    var tag = new Label { Text = "Recurring expense tracker", Location = new Point(99, 56), AutoSize = true, ForeColor = Ink, BackColor = Color.Transparent };
-    header.Controls.AddRange(new Control[] { logo, title, tag });
+    var title = new Label { Text = "RECUR", Location = new Point(94, 14), AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI", 20f, FontStyle.Bold) };
+    var tag = new Label { Text = "Recurring expense tracker", Location = new Point(97, 52), AutoSize = true, ForeColor = Muted };
 
-    heading.SetBounds(24, 112, 472, 28); heading.Font = new Font("Segoe UI", 12.5f, FontStyle.Bold); heading.ForeColor = Ink;
-    body.SetBounds(24, 144, 472, 48); body.ForeColor = Ink;
-    folder.SetBounds(24, 202, 372, 22); folder.ForeColor = Color.FromArgb(92, 87, 78); folder.AutoEllipsis = true;
-    StyleButton(change, false); change.Text = "Change..."; change.SetBounds(404, 196, 92, 30);
+    card.SetBounds(20, 88, 480, 166);
+    heading.SetBounds(20, 14, 440, 28); heading.Font = new Font("Segoe UI", 12.5f, FontStyle.Bold); heading.ForeColor = Ink;
+    body.SetBounds(20, 46, 440, 44); body.ForeColor = Muted;
+    folder.SetBounds(20, 112, 336, 22); folder.ForeColor = Muted; folder.AutoEllipsis = true;
+    change.Text = "Change..."; change.SetBounds(364, 104, 96, 36);
     change.Click += (o, e) => PickFolder();
-    bar.SetBounds(24, 182, 472, 22); bar.Visible = false;
-    status.SetBounds(24, 210, 472, 22); status.ForeColor = Color.FromArgb(92, 87, 78); status.Visible = false;
-    openNow.SetBounds(24, 196, 472, 26); openNow.Text = "Open RECUR now"; openNow.Checked = true; openNow.Visible = false; openNow.ForeColor = Ink;
+    bar.SetBounds(23, 88, 434, 14); bar.Visible = false;
+    status.SetBounds(20, 112, 440, 22); status.ForeColor = Muted; status.Visible = false;
+    openNow.SetBounds(24, 104, 436, 26); openNow.Text = "Open RECUR now"; openNow.Checked = true; openNow.Visible = false; openNow.ForeColor = Ink;
+    card.Controls.AddRange(new Control[] { heading, body, folder, change, bar, status, openNow });
 
-    var footer = new Panel { Dock = DockStyle.Bottom, Height = 62, BackColor = Color.FromArgb(234, 228, 216) };
-    footer.Paint += (o, e) => e.Graphics.FillRectangle(new SolidBrush(Ink), 0, 0, footer.Width, 2);
-    StyleButton(primary, true); StyleButton(cancel, false);
-    primary.SetBounds(392, 14, 108, 34); cancel.SetBounds(276, 14, 108, 34);
+    primary.SetBounds(392, 272, 108, 40); cancel.SetBounds(274, 272, 108, 40);
     cancel.Text = "Cancel";
-    footer.Controls.AddRange(new Control[] { primary, cancel });
 
-    Controls.AddRange(new Control[] { header, heading, body, folder, change, bar, status, openNow, footer });
+    Controls.AddRange(new Control[] { logo, title, tag, card, primary, cancel });
     AcceptButton = primary; CancelButton = cancel;
 
     primary.Click += (o, e) => OnPrimary();
@@ -120,16 +118,6 @@ class SetupForm : Form {
     FormClosing += (o, e) => { if (step == Step.Installing) e.Cancel = true; };
 
     ShowWelcome();
-  }
-
-  static void StyleButton(Button b, bool main) {
-    b.FlatStyle = FlatStyle.Flat;
-    b.FlatAppearance.BorderColor = Ink;
-    b.FlatAppearance.BorderSize = 2;
-    b.BackColor = main ? Ink : Color.White;
-    b.ForeColor = main ? Color.White : Ink;
-    b.Font = new Font("Segoe UI", 9.75f, FontStyle.Bold);
-    b.Cursor = Cursors.Hand;
   }
 
   static Stream Res(string name) { return Assembly.GetExecutingAssembly().GetManifestResourceStream(name); }
@@ -176,6 +164,7 @@ class SetupForm : Form {
 
   void ShowFailed(string message) {
     step = Step.Failed;
+    body.Height = card.Height - body.Top - 14; // room for a longer message
     heading.Text = "Setup couldn't finish";
     body.Text = message + "\n\nClose any open RECUR window and try again.";
     bar.Visible = false; status.Visible = false;
@@ -210,8 +199,8 @@ class SetupForm : Form {
       tick("Copying " + Path.GetFileName(rel));
     }
 
-    string ico = Path.Combine(installDir, "recur-tock.ico");
-    using (var src = Res("recur-tock.ico")) using (var dst = File.Create(ico)) src.CopyTo(dst);
+    string ico = Path.Combine(installDir, "recur-tock-red.ico");
+    using (var src = Res("recur-tock-red.ico")) using (var dst = File.Create(ico)) src.CopyTo(dst);
     tick("Adding the icon");
 
     Directory.CreateDirectory(desktop); Directory.CreateDirectory(startMenu);
@@ -248,7 +237,7 @@ class SetupForm : Form {
   void RemoveOldCopy() {
     if (previousDir == null || !Directory.Exists(previousDir)) return;
     if (string.Equals(Path.GetFullPath(previousDir).TrimEnd('\\'), Path.GetFullPath(installDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;
-    var own = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "app", "uninstall.ps1", "recur-tock.ico", "recur.ico", "RECUR.lnk", "install-shortcuts.ps1", "Install RECUR.cmd", "HOW TO INSTALL.txt" };
+    var own = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "app", "uninstall.ps1", "recur-tock-red.ico", "recur-tock.ico", "recur.ico", "RECUR.lnk", "install-shortcuts.ps1", "Install RECUR.cmd", "HOW TO INSTALL.txt" };
     if (new DirectoryInfo(previousDir).EnumerateFileSystemInfos().All(f => own.Contains(f.Name)))
       try { Directory.Delete(previousDir, true); } catch { }
   }
@@ -336,18 +325,75 @@ class SetupForm : Form {
     shot("2-progress");
     try { Install(); ShowDone(); } catch (Exception ex) { ShowFailed(ex.Message); }
     shot("3-done");
+    openNow.Visible = false; ShowFailed("The folder C:\\Example already has an \"app\" folder that isn't RECUR. Please choose another folder.");
+    shot("4-failed");
   }
 }
 
-// flat progress bar in RECUR's style: ink border, mustard fill
+// ---------------------------------------------------------------- the app's look: rounded shapes with a solid lip along the bottom
+static class Draw {
+  public static void Round(Graphics g, Color color, float x, float y, float w, float h, float r) {
+    if (w <= 0 || h <= 0) return;
+    float d = Math.Min(r * 2, Math.Min(w, h));
+    using (var path = new GraphicsPath()) using (var brush = new SolidBrush(color)) {
+      path.AddArc(x, y, d, d, 180, 90); path.AddArc(x + w - d, y, d, d, 270, 90);
+      path.AddArc(x + w - d, y + h - d, d, d, 0, 90); path.AddArc(x, y + h - d, d, d, 90, 90);
+      path.CloseFigure();
+      g.SmoothingMode = SmoothingMode.AntiAlias; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+      g.FillPath(brush, path);
+    }
+  }
+}
+
+// white card; the controls on it are white too
+class Card : Panel {
+  const int Lip = 5;
+  public Card() { DoubleBuffered = true; }
+  protected override void OnControlAdded(ControlEventArgs e) { e.Control.BackColor = Color.White; base.OnControlAdded(e); }
+  protected override void OnPaint(PaintEventArgs e) {
+    Draw.Round(e.Graphics, Color.FromArgb(207, 207, 207), 0, Lip, Width, Height - Lip, 18);
+    Draw.Round(e.Graphics, Color.White, 0, 0, Width, Height - Lip, 18);
+  }
+}
+
+// button that sinks onto its lip while it's pressed
+class LipButton : Button {
+  const int Lip = 4;
+  readonly Color face, lip, text;
+  bool down;
+  public LipButton(bool main) {
+    face = main ? Color.FromArgb(43, 43, 43) : Color.FromArgb(226, 226, 226);
+    lip = main ? Color.Black : Color.FromArgb(184, 184, 184);
+    text = main ? Color.White : Color.FromArgb(26, 26, 26);
+    Font = new Font("Segoe UI", 9.75f, FontStyle.Bold);
+    Cursor = Cursors.Hand;
+    SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+  }
+  void Press(bool on) { if (down != on) { down = on; Invalidate(); } }
+  protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) Press(true); base.OnMouseDown(e); }
+  protected override void OnMouseUp(MouseEventArgs e) { Press(false); base.OnMouseUp(e); }
+  protected override void OnMouseLeave(EventArgs e) { Press(false); base.OnMouseLeave(e); }
+  protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Space) Press(true); base.OnKeyDown(e); }
+  protected override void OnKeyUp(KeyEventArgs e) { Press(false); base.OnKeyUp(e); }
+  protected override void OnLostFocus(EventArgs e) { Press(false); base.OnLostFocus(e); }
+  protected override void OnPaint(PaintEventArgs e) {
+    e.Graphics.Clear(BackColor); // whatever it sits on: the grey page or the white card
+    int top = down ? Lip : 0, h = Height - Lip;
+    if (!down) Draw.Round(e.Graphics, lip, 0, Lip, Width, h, 11);
+    Draw.Round(e.Graphics, face, 0, top, Width, h, 11);
+    var r = new Rectangle(0, top, Width, h);
+    TextRenderer.DrawText(e.Graphics, Text, Font, r, text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    if (Focused && ShowFocusCues) { r.Inflate(-6, -5); ControlPaint.DrawFocusRectangle(e.Graphics, r, text, face); }
+  }
+}
+
+// rounded progress bar
 class Bar : Control {
   int value;
   public int Value { get { return value; } set { this.value = Math.Max(0, Math.Min(100, value)); Invalidate(); } }
-  public Bar() { DoubleBuffered = true; BackColor = Color.White; }
+  public Bar() { DoubleBuffered = true; }
   protected override void OnPaint(PaintEventArgs e) {
-    var ink = Color.FromArgb(29, 29, 27);
-    int w = (Width - 4) * value / 100;
-    using (var fill = new SolidBrush(Color.FromArgb(234, 193, 25))) e.Graphics.FillRectangle(fill, 2, 2, w, Height - 4);
-    using (var pen = new Pen(ink, 2)) e.Graphics.DrawRectangle(pen, 1, 1, Width - 2, Height - 2);
+    Draw.Round(e.Graphics, Color.FromArgb(232, 232, 232), 0, 0, Width, Height, Height / 2f);
+    if (value > 0) Draw.Round(e.Graphics, Color.FromArgb(255, 201, 60), 0, 0, Math.Max(Height, Width * value / 100f), Height, Height / 2f);
   }
 }

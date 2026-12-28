@@ -55,7 +55,7 @@ if ($RemoveData -and (Test-Path $DataDir)) {
 
 # 6. the program folder: removed only if it holds nothing but RECUR's own files,
 #    so a folder with other things in it is never deleted
-$own = 'app', 'install-shortcuts.ps1', 'uninstall.ps1', 'Install RECUR.cmd', 'HOW TO INSTALL.txt', 'recur.ico', 'recur-tock.ico', 'RECUR.lnk'
+$own = 'app', 'install-shortcuts.ps1', 'uninstall.ps1', 'Install RECUR.cmd', 'HOW TO INSTALL.txt', 'recur.ico', 'recur-tock.ico', 'recur-tock-red.ico', 'RECUR.lnk'
 $extra = Get-ChildItem -Force $root | Where-Object { $own -notcontains $_.Name }
 if (-not $extra) {
   Set-Location $env:TEMP

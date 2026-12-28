@@ -24,7 +24,7 @@ static class BuildInfo { public const string Version = "$version"; }
 
 # Tock icon (PNG wrapped in an .ico container), used for the exe and the installed shortcuts
 $bytes = [IO.File]::ReadAllBytes((Join-Path $app 'icon.png'))
-$ico = Join-Path $work 'recur-tock.ico'
+$ico = Join-Path $work 'recur-tock-red.ico'
 $fs = [IO.File]::Create($ico); $w = New-Object IO.BinaryWriter $fs
 $w.Write([UInt16]0); $w.Write([UInt16]1); $w.Write([UInt16]1)
 $w.Write([Byte]0); $w.Write([Byte]0); $w.Write([Byte]0); $w.Write([Byte]0)
@@ -32,7 +32,7 @@ $w.Write([UInt16]1); $w.Write([UInt16]32); $w.Write([UInt32]$bytes.Length); $w.W
 $w.Write($bytes); $w.Close()
 
 # every app file becomes a resource named payload/app/<path>; plus the uninstaller
-$res = @("/resource:$ico,recur-tock.ico", "/resource:$(Join-Path $root 'uninstall.ps1'),payload/uninstall.ps1")
+$res = @("/resource:$ico,recur-tock-red.ico", "/resource:$(Join-Path $root 'uninstall.ps1'),payload/uninstall.ps1")
 Get-ChildItem $app -Recurse -File | ForEach-Object {
   $rel = $_.FullName.Substring($app.Length + 1).Replace('\', '/')
   $res += "/resource:$($_.FullName),payload/app/$rel"

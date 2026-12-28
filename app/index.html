@@ -13,61 +13,64 @@
     <div class="brand"><img class="logo" src="tock-head.svg" alt="">RECUR</div>
     <nav class="nav">
       <div class="nav-label">Tracker</div>
-      <button class="nav-item" data-view="overview"><i data-ic="grid"></i>Overview</button>
-      <button class="nav-item" data-view="expenses"><i data-ic="list"></i>Expenses</button>
-      <button class="nav-item" data-view="calendar"><i data-ic="calendar"></i>Calendar</button>
-      <button class="nav-item" data-view="notes"><i data-ic="note"></i>Notes</button>
+      <button class="nav-item" title="Overview" data-view="overview"><i data-ic="grid"></i>Overview</button>
+      <button class="nav-item" title="Bills" data-view="expenses"><i data-ic="tag"></i>Bills</button>
+      <button class="nav-item" title="Expenses" data-view="spending"><i data-ic="cart"></i>Expenses</button>
+      <button class="nav-item" title="Earnings" data-view="earnings"><i data-ic="cash"></i>Earnings</button>
+      <button class="nav-item" title="Accounts" data-view="accounts"><i data-ic="wallet"></i>Accounts</button>
+      <button class="nav-item" title="Credit cards" data-view="cards"><i data-ic="card"></i>Credit cards</button>
+      <button class="nav-item" title="Notes" data-view="notes"><i data-ic="note"></i>Notes</button>
       <div class="nav-label">Data</div>
-      <button class="nav-item" data-view="lists"><i data-ic="tag"></i>Lists</button>
-      <button class="nav-item" data-view="settings"><i data-ic="sliders"></i>Settings</button>
+      <button class="nav-item" title="Categories" data-view="lists"><i data-ic="list"></i>Categories</button>
+      <button class="nav-item" title="Settings" data-view="settings"><i data-ic="sliders"></i>Settings</button>
     </nav>
     <div class="next-wrap">
       <!-- Tock, the mascot, sitting on the Next up card's top edge: knees bent, legs hanging over the card, one arm waving and the other stretched out.
            Drawn at 1 unit = 1px: the card's top edge is at y=80. -->
       <svg class="tock" viewBox="0 0 96 120" width="96" height="120" role="img" aria-label="Tock the clock waving hello">
-        <!-- legs: thighs out to the left, shins down over the card (ink stroke + tea on top for the outlined look) -->
+        <!-- legs: thighs out to the left, shins down over the card (ink stroke + green on top for the outlined look) -->
         <g class="leg leg-a" fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M53 75 Q41 76 41 88 V105" stroke="#1D1D1B" stroke-width="9"/><path d="M53 75 Q41 76 41 88 V105" stroke="#245E55" stroke-width="4.5"/>
-          <ellipse cx="37" cy="109" rx="7" ry="4.2" fill="#1D1D1B"/>
+          <path d="M53 75 Q41 76 41 88 V105" stroke="#1A1A1A" stroke-width="9"/><path d="M53 75 Q41 76 41 88 V105" stroke="#0F9150" stroke-width="4.5"/>
+          <ellipse cx="37" cy="109" rx="7" ry="4.2" fill="#1A1A1A"/>
         </g>
         <g class="leg leg-b" fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M67 77 Q56 78 56 90 V105" stroke="#1D1D1B" stroke-width="9"/><path d="M67 77 Q56 78 56 90 V105" stroke="#245E55" stroke-width="4.5"/>
-          <ellipse cx="52" cy="109" rx="7" ry="4.2" fill="#1D1D1B"/>
+          <path d="M67 77 Q56 78 56 90 V105" stroke="#1A1A1A" stroke-width="9"/><path d="M67 77 Q56 78 56 90 V105" stroke="#0F9150" stroke-width="4.5"/>
+          <ellipse cx="52" cy="109" rx="7" ry="4.2" fill="#1A1A1A"/>
         </g>
         <!-- resting arm: upper arm tucked under the head, forearm comes out from under its lower right -->
-        <g fill="none" stroke-linecap="round"><path d="M66 70 Q82 76 85 88" stroke="#1D1D1B" stroke-width="9"/><path d="M66 70 Q82 76 85 88" stroke="#245E55" stroke-width="4.5"/></g>
-        <ellipse cx="86" cy="92" rx="6" ry="4.4" transform="rotate(80 86 92)" fill="#F8F5EF" stroke="#1D1D1B" stroke-width="2.2"/>
+        <g fill="none" stroke-linecap="round"><path d="M66 70 Q82 76 85 88" stroke="#1A1A1A" stroke-width="9"/><path d="M66 70 Q82 76 85 88" stroke="#0F9150" stroke-width="4.5"/></g>
+        <ellipse cx="86" cy="92" rx="6" ry="4.4" transform="rotate(80 86 92)" fill="#FFFFFF" stroke="#1A1A1A" stroke-width="2.2"/>
         <!-- waving arm (animated in app.css): drawn before the head, so the shoulder sits under it -->
         <g class="wave">
-          <g fill="none" stroke-linecap="round"><path d="M35 53 C28 51 23 45 22 38" stroke="#1D1D1B" stroke-width="9"/><path d="M35 53 C28 51 23 45 22 38" stroke="#245E55" stroke-width="4.5"/></g>
-          <circle cx="21" cy="33" r="5.5" fill="#F8F5EF" stroke="#1D1D1B" stroke-width="2.2"/>
+          <g fill="none" stroke-linecap="round"><path d="M35 53 C28 51 23 45 22 38" stroke="#1A1A1A" stroke-width="9"/><path d="M35 53 C28 51 23 45 22 38" stroke="#0F9150" stroke-width="4.5"/></g>
+          <circle cx="21" cy="33" r="5.5" fill="#FFFFFF" stroke="#1A1A1A" stroke-width="2.2"/>
         </g>
         <!-- head and body: the standing Tock, scaled down -->
         <g transform="translate(58 54) rotate(6) scale(.365) translate(-150 -150)">
           <g transform="translate(104 78) rotate(-32)">
-            <path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#EAC119" stroke="#1D1D1B" stroke-width="6" stroke-linejoin="round"/>
-            <rect x="-30" y="11" width="60" height="8" rx="4" fill="#EAC119" stroke="#1D1D1B" stroke-width="6"/>
+            <path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#FFC93C" stroke="#1A1A1A" stroke-width="6" stroke-linejoin="round"/>
+            <rect x="-30" y="11" width="60" height="8" rx="4" fill="#FFC93C" stroke="#1A1A1A" stroke-width="6"/>
           </g>
           <g transform="translate(196 78) rotate(32)">
-            <path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#EAC119" stroke="#1D1D1B" stroke-width="6" stroke-linejoin="round"/>
-            <rect x="-30" y="11" width="60" height="8" rx="4" fill="#EAC119" stroke="#1D1D1B" stroke-width="6"/>
+            <path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#FFC93C" stroke="#1A1A1A" stroke-width="6" stroke-linejoin="round"/>
+            <rect x="-30" y="11" width="60" height="8" rx="4" fill="#FFC93C" stroke="#1A1A1A" stroke-width="6"/>
           </g>
-          <circle cx="158" cy="158" r="74" fill="#1D1D1B"/>
-          <circle cx="150" cy="150" r="74" fill="#ED773C" stroke="#1D1D1B" stroke-width="7"/>
-          <circle cx="150" cy="152" r="54" fill="#F8F5EF" stroke="#1D1D1B" stroke-width="6"/>
-          <g stroke="#1D1D1B" stroke-width="6" stroke-linecap="round"><path d="M150 104v8M150 192v8M102 152h8M190 152h8"/></g>
-          <ellipse cx="121" cy="166" rx="8" ry="5" fill="#EAA7C7"/><ellipse cx="179" cy="166" rx="8" ry="5" fill="#EAA7C7"/>
+          <circle cx="158" cy="158" r="74" fill="#1A1A1A"/>
+          <circle cx="150" cy="150" r="74" fill="#D92D35" stroke="#1A1A1A" stroke-width="7"/>
+          <circle cx="150" cy="152" r="54" fill="#FFFFFF" stroke="#1A1A1A" stroke-width="6"/>
+          <g stroke="#1A1A1A" stroke-width="6" stroke-linecap="round"><path d="M150 104v8M150 192v8M102 152h8M190 152h8"/></g>
+          <circle cx="121" cy="166" r="7" fill="#FF9FD2"/><circle cx="179" cy="166" r="7" fill="#FF9FD2"/>
           <!-- face 1: eyes open, small smile (between waves) -->
           <g class="face-open">
-            <g class="eyes"><ellipse cx="134" cy="148" rx="7" ry="9.5" fill="#1D1D1B"/><ellipse cx="166" cy="148" rx="7" ry="9.5" fill="#1D1D1B"/>
-              <circle cx="136.5" cy="144.5" r="2.6" fill="#F8F5EF"/><circle cx="168.5" cy="144.5" r="2.6" fill="#F8F5EF"/></g>
-            <path d="M138 167 Q150 178 162 167" fill="none" stroke="#1D1D1B" stroke-width="6" stroke-linecap="round"/>
+            <g class="eyes"><circle cx="134" cy="148" r="8.5" fill="#1A1A1A"/><circle cx="134" cy="144" r="2.9" fill="#FFFFFF"/><circle cx="166" cy="148" r="8.5" fill="#1A1A1A"/><circle cx="166" cy="144" r="2.9" fill="#FFFFFF"/>
+              </g>
+            <path d="M138 167 Q150 178 162 167" fill="none" stroke="#1A1A1A" stroke-width="6" stroke-linecap="round"/>
           </g>
           <!-- face 2: happy closed eyes, big grin (while waving) -->
           <g class="face-smile">
-            <g stroke="#1D1D1B" stroke-width="6" stroke-linecap="round" fill="none"><path d="M126 152 Q134 142 142 152"/><path d="M158 152 Q166 142 174 152"/></g>
-            <path d="M134 162 Q150 192 166 162 Z" fill="#1D1D1B" stroke="#1D1D1B" stroke-width="3" stroke-linejoin="round"/>
-            <path d="M142 174 Q150 168 158 174 Q150 184 142 174Z" fill="#EAA7C7"/>
+            <g stroke="#1A1A1A" stroke-width="6" stroke-linecap="round" fill="none"><path d="M126 152 Q134 142 142 152"/><path d="M158 152 Q166 142 174 152"/></g>
+            <path d="M134 162 Q150 192 166 162 Z" fill="#1A1A1A" stroke="#1A1A1A" stroke-width="3" stroke-linejoin="round"/>
+            <path d="M142 174 Q150 168 158 174 Q150 184 142 174Z" fill="#FF9FD2"/>
           </g>
         </g>
       </svg>
@@ -79,9 +82,9 @@
     <header class="topbar">
       <div class="top-title" id="topTitle">Overview</div>
       <div class="top-actions">
-        <label class="search"><i data-ic="search"></i><input id="globalSearch" placeholder="SEARCH EXPENSES..." autocomplete="off"></label>
+        <label class="search"><i data-ic="search"></i><input id="globalSearch" placeholder="Search bills..." autocomplete="off"></label>
         <div class="bell-wrap">
-          <button class="icon-btn" id="bellBtn" title="Due soon"><i data-ic="bell"></i><span class="bell-count" id="bellCount" hidden></span></button>
+          <button class="icon-btn" id="bellBtn" title="Due soon" aria-expanded="false" aria-controls="bellPop"><i data-ic="bell"></i><span class="bell-count" id="bellCount" hidden></span></button>
           <div class="popover" id="bellPop" hidden></div>
         </div>
         <div class="date-chip" id="todayChip"></div>
@@ -94,20 +97,20 @@
 <dialog id="exportModal" class="modal">
   <form id="exportForm" novalidate>
     <div class="modal-head">
-      <h2>Export expenses</h2>
+      <h2>Export bills</h2>
       <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
     </div>
     <div class="modal-body">
       <div class="field full"><label>Format</label>
         <div class="fmt-grid">
           <label class="fmt"><input type="radio" name="fmt" value="xlsx" checked>
-            <span class="fmt-badge xls">XLSX</span><span><b>Excel spreadsheet</b><small>Expenses, schedule &amp; summary sheets</small></span></label>
+            <span class="fmt-badge xls">XLSX</span><span><b>Excel spreadsheet</b><small>Bills, schedule &amp; summary sheets</small></span></label>
           <label class="fmt"><input type="radio" name="fmt" value="pdf">
             <span class="fmt-badge pdf">PDF</span><span><b>PDF report</b><small>Printable summary — save as PDF</small></span></label>
         </div>
       </div>
-      <div class="field"><label for="x-scope">Which expenses</label>
-        <select id="x-scope" name="scope"><option value="all">All expenses</option><option value="active">Active only</option><option value="filtered">Matching list filters</option></select></div>
+      <div class="field"><label for="x-scope">Which bills</label>
+        <select id="x-scope" name="scope"><option value="all">All bills</option><option value="active">Active only</option><option value="filtered">Matching list filters</option></select></div>
       <div class="field"><label for="x-months">Schedule covers</label>
         <select id="x-months" name="months"><option value="1">Next month</option><option value="3" selected>Next 3 months</option><option value="6">Next 6 months</option><option value="12">Next 12 months</option></select></div>
       <p class="export-hint" id="exportHint"></p>
@@ -130,7 +133,7 @@
       <div class="field full" id="itemNameField"><label for="i-name">Name</label><input id="i-name" name="name" maxlength="40" autocomplete="off"></div>
       <div class="field full" id="itemColorField"><label>Colour</label><div class="swatches" id="swatches"></div></div>
       <p class="item-msg full" id="itemDelMsg" hidden></p>
-      <div class="field full" id="itemMoveField"><label for="i-move" id="itemMoveLabel">Move its expenses to</label><select id="i-move" name="move"></select></div>
+      <div class="field full" id="itemMoveField"><label for="i-move" id="itemMoveLabel">Move what uses it to</label><select id="i-move" name="move"></select></div>
       <p class="form-error" id="itemError" hidden></p>
     </div>
     <div class="modal-foot">
@@ -172,7 +175,7 @@
   </div>
   <div class="hist-body" id="histBody"></div>
   <div class="modal-foot">
-    <button type="button" class="btn" id="histEdit"><i data-ic="edit"></i>Edit expense</button>
+    <button type="button" class="btn" id="histEdit"><i data-ic="edit"></i>Edit bill</button>
     <span class="grow"></span>
     <button type="button" class="btn dark" data-close>Done</button>
   </div>
@@ -200,9 +203,12 @@
     </div>
     <div class="modal-body">
       <p class="item-msg" id="amtMsg"></p>
-      <div class="field full"><label for="a-amount">Real amount</label>
+      <div class="field full" id="amtField"><label for="a-amount">Real amount</label>
         <input id="a-amount" name="amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00">
         <small id="amtHint"></small></div>
+      <div class="field full" id="amtDateField" hidden><label for="a-date">Paid on</label><input id="a-date" name="date" type="hidden" data-datepicker data-placeholder="Pick a date">
+        <small id="amtDateHint" aria-live="polite"></small></div>
+      <div class="field full" id="amtSeenField" hidden><label class="check"><input type="checkbox" name="seen"> <span id="amtSeenText"></span></label></div>
       <p class="form-error" id="amtError" hidden></p>
     </div>
     <div class="modal-foot">
@@ -214,10 +220,290 @@
   </form>
 </dialog>
 
+<dialog id="delModal" class="modal small">
+  <div class="modal-head">
+    <h2>Delete bill</h2>
+    <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
+  </div>
+  <div class="modal-body">
+    <p class="item-msg" id="delMsg"></p>
+    <div class="field full" id="delKeepField"><label class="check"><input type="checkbox" id="delKeep"> <span>Keep what it already cost in my monthly totals and account history</span></label>
+      <small>Untick this if the bill was a mistake.</small></div>
+  </div>
+  <div class="modal-foot">
+    <span class="grow"></span>
+    <button type="button" class="btn" data-close>Cancel</button>
+    <button type="button" class="btn danger" id="delGo"><i data-ic="trash"></i>Delete</button>
+  </div>
+</dialog>
+
+<!-- spending: edit one purchase -->
+<dialog id="spendModal" class="modal">
+  <form id="spendForm" novalidate>
+    <div class="modal-head">
+      <h2>Edit expense</h2>
+      <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="field full"><label for="s-item">What did you buy?</label><input id="s-item" name="item" maxlength="60" autocomplete="off"></div>
+      <div class="field"><label for="s-amount">Amount</label><input id="s-amount" name="amount" type="number" step="0.01" min="0" inputmode="decimal"></div>
+      <div class="field"><label for="s-date">Date</label><input id="s-date" name="date" type="hidden" data-datepicker data-placeholder="Pick a date"></div>
+      <div class="field"><label for="s-cat">Category</label><select id="s-cat" name="category"></select></div>
+      <div class="field"><label for="s-acct">Paid from <em>optional</em></label><select id="s-acct" name="account"></select></div>
+      <div class="field full"><label for="s-note">Note <em>optional</em></label><input id="s-note" name="note" maxlength="120" autocomplete="off"></div>
+      <p class="form-error" id="spendError" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn danger" id="spendDel"><i data-ic="trash"></i>Delete</button>
+      <span class="grow"></span>
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" class="btn dark"><i data-ic="check"></i>Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- earnings: edit one entry -->
+<dialog id="earnModal" class="modal">
+  <form id="earnForm" novalidate>
+    <div class="modal-head">
+      <h2>Edit earning</h2>
+      <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="field full"><label for="e-src">Where from?</label><input id="e-src" name="source" maxlength="60" autocomplete="off"></div>
+      <div class="field"><label for="e-amount">Amount</label><input id="e-amount" name="amount" type="number" step="0.01" min="0" inputmode="decimal"></div>
+      <div class="field"><label for="e-date">Date</label><input id="e-date" name="date" type="hidden" data-datepicker data-placeholder="Pick a date"></div>
+      <div class="field"><label for="e-type">Type</label><select id="e-type" name="type"></select></div>
+      <div class="field"><label for="e-acct">Paid into <em>optional</em></label><select id="e-acct" name="account"></select></div>
+      <div class="field full"><label for="e-note">Note <em>optional</em></label><input id="e-note" name="note" maxlength="120" autocomplete="off"></div>
+      <p class="form-error" id="earnError" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn danger" id="earnDel"><i data-ic="trash"></i>Delete</button>
+      <span class="grow"></span>
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" class="btn dark"><i data-ic="check"></i>Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- earnings: add / edit one that repeats -->
+<dialog id="planModal" class="modal">
+  <form id="planForm" novalidate>
+    <div class="modal-head">
+      <h2 id="planTitle">Add repeating earning</h2>
+      <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="field full"><label for="r-src">Where from?</label><input id="r-src" name="source" maxlength="60" autocomplete="off" placeholder="e.g. Salary, Rent from tenant"></div>
+      <div class="field"><label for="r-amount">Amount</label><input id="r-amount" name="amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00"></div>
+      <div class="field"><label for="r-freq">Repeats</label><select id="r-freq" name="freq"></select></div>
+      <div class="field"><label for="r-start">Payday</label><input id="r-start" name="start" type="hidden" data-datepicker data-placeholder="Pick a date">
+        <small>The next one. Paid twice a month? Add one for each payday.</small></div>
+      <div class="field"><label for="r-end">End date <em>optional</em></label><input id="r-end" name="end" type="hidden" data-datepicker data-clearable data-placeholder="No end date">
+        <small>Leave empty if it never ends.</small></div>
+      <div class="field"><label for="r-type">Type</label><select id="r-type" name="type"></select></div>
+      <div class="field"><label for="r-acct">Paid into <em>optional</em></label><select id="r-acct" name="account"></select></div>
+      <div class="field full"><label class="check"><input type="checkbox" name="auto"> <span>Received automatically</span></label>
+        <small>On: RECUR adds it to your earnings the day after payday. Off: you mark it received yourself.</small></div>
+      <p class="form-error" id="planError" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn danger" id="planDel"><i data-ic="trash"></i>Delete</button>
+      <span class="grow"></span>
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" class="btn dark"><i data-ic="check"></i>Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- earnings: mark one payday received -->
+<dialog id="gotModal" class="modal small">
+  <form id="gotForm" novalidate>
+    <div class="modal-head">
+      <h2>Mark received</h2>
+      <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
+    </div>
+    <div class="modal-body">
+      <p class="item-msg" id="gotMsg"></p>
+      <div class="field full"><label for="g-amount">Amount received</label><input id="g-amount" name="amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00"></div>
+      <div class="field full"><label for="g-date">Received on</label><input id="g-date" name="date" type="hidden" data-datepicker data-placeholder="Pick a date">
+        <small id="gotHint" aria-live="polite"></small></div>
+      <div class="field full" id="gotSeenField" hidden><label class="check"><input type="checkbox" name="seen"> <span id="gotSeenText"></span></label></div>
+      <p class="form-error" id="gotError" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <span class="grow"></span>
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" class="btn dark"><i data-ic="check"></i>Mark received</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- accounts: add / edit one account -->
+<dialog id="acModal" class="modal small">
+  <form id="acForm" novalidate>
+    <div class="modal-head">
+      <h2 id="acTitle">Add account</h2>
+      <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="field full"><label for="ac-name">Account name</label><input id="ac-name" name="name" maxlength="40" autocomplete="off" placeholder="e.g. Savings, GCash, Cash"></div>
+      <div class="field full ac-start" id="acStart">
+        <div class="field"><label for="ac-balance">Balance</label><input id="ac-balance" name="balance" type="number" step="0.01" inputmode="decimal" placeholder="0.00"></div>
+        <div class="field"><label for="ac-date">On</label><input id="ac-date" name="date" type="hidden" data-datepicker data-placeholder="Pick a date"></div>
+        <small>For today, enter what's in it now: only what you log after this counts. For an earlier day, enter the balance at the end of that day.</small>
+      </div>
+      <div class="field full" id="acMain"><label class="check"><input type="checkbox" name="main"> <span>Use for my earnings by default</span></label></div>
+      <p class="form-error" id="acError" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn danger" id="acStop">Remove balance</button>
+      <span class="grow"></span>
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" class="btn dark"><i data-ic="check"></i>Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- accounts: set the balance to what the bank says -->
+<dialog id="abModal" class="modal small">
+  <form id="abForm" novalidate>
+    <div class="modal-head">
+      <h2>Update balance</h2>
+      <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
+    </div>
+    <div class="modal-body">
+      <p class="item-msg full" id="abMsg"></p>
+      <div class="field full"><label for="ab-balance">Real balance</label><input id="ab-balance" name="balance" type="number" step="0.01" inputmode="decimal" placeholder="0.00">
+        <small id="abDiff" aria-live="polite"></small></div>
+      <div class="field full"><label for="ab-date">On</label><input id="ab-date" name="date" type="hidden" data-datepicker data-placeholder="Pick a date"></div>
+      <div class="field full"><label for="ab-note">Note <em>optional</em></label><input id="ab-note" name="note" maxlength="120" autocomplete="off" placeholder="e.g. bank fee, ATM withdrawal"></div>
+      <p class="dup-hint full" id="abAuto" hidden></p>
+      <p class="form-error" id="abError" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <span class="grow"></span>
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" class="btn dark"><i data-ic="check"></i>Update</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- accounts: move money between two of them -->
+<dialog id="mvModal" class="modal small">
+  <form id="mvForm" novalidate>
+    <div class="modal-head">
+      <h2>Transfer money</h2>
+      <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="field full"><label for="mv-from">From</label><select id="mv-from" name="from"></select></div>
+      <div class="field full"><label for="mv-to">To</label><select id="mv-to" name="to"></select></div>
+      <div class="field full"><label for="mv-amount">Amount</label><input id="mv-amount" name="amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00">
+        <small id="mvHint" aria-live="polite"></small></div>
+      <div class="field full"><label for="mv-date">On</label><input id="mv-date" name="date" type="hidden" data-datepicker data-placeholder="Pick a date"></div>
+      <div class="field full"><label for="mv-note">Note <em>optional</em></label><input id="mv-note" name="note" maxlength="120" autocomplete="off" placeholder="e.g. for the electric bill"></div>
+      <p class="form-error" id="mvError" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <span class="grow"></span>
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" class="btn dark"><i data-ic="check"></i>Transfer</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- accounts: everything that changed one balance -->
+<dialog id="acHistModal" class="modal wide">
+  <div class="modal-head">
+    <h2 id="acHistTitle">History</h2>
+    <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
+  </div>
+  <div class="hist-body" id="acHistBody"></div>
+  <div class="modal-foot">
+    <button type="button" class="btn" id="acHistEdit"><i data-ic="edit"></i>Edit account</button>
+    <span class="grow"></span>
+    <button type="button" class="btn" id="acHistBal"><i data-ic="dollar"></i>Update balance</button>
+    <button type="button" class="btn dark" data-close>Done</button>
+  </div>
+</dialog>
+
+<!-- credit cards: add / edit one card -->
+<dialog id="ccModal" class="modal">
+  <form id="ccForm" novalidate>
+    <div class="modal-head">
+      <h2 id="ccTitle">Add credit card</h2>
+      <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="field full"><label for="c-name">Card name</label><input id="c-name" name="name" maxlength="40" placeholder="e.g. Visa ••4021, BPI Gold" autocomplete="off"></div>
+      <div class="field"><label for="c-limit">Credit limit</label><input id="c-limit" name="limit" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00">
+        <small>The most you can owe on it.</small></div>
+      <div class="field"><label for="c-balance">Owed right now</label><input id="c-balance" name="balance" type="number" step="0.01" placeholder="0.00">
+        <small>From your card app or latest statement. Use a minus if the card owes you.</small></div>
+      <div class="field"><label for="c-due">Payment due day</label><input id="c-due" name="dueDay" type="number" min="1" max="31" step="1" placeholder="e.g. 15">
+        <small>Day of the month. 31 means the last day.</small></div>
+      <div class="field"><label for="c-min">Monthly payment <em>optional</em></label><input id="c-min" name="minPay" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00">
+        <small>What you plan to pay (or the minimum).</small></div>
+      <div class="field full"><label>Colour</label><div class="swatches" id="ccSwatches"></div></div>
+      <div class="field full"><label for="c-notes">Notes <em>optional</em></label><textarea id="c-notes" name="notes" rows="2" maxlength="300"></textarea></div>
+      <p class="form-error" id="ccError" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn danger" id="ccDel"><i data-ic="trash"></i>Delete</button>
+      <span class="grow"></span>
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" class="btn dark"><i data-ic="check"></i>Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- credit cards: log a payment, or update what's owed -->
+<dialog id="ccPayModal" class="modal small">
+  <form id="ccPayForm" novalidate>
+    <div class="modal-head">
+      <h2 id="ccPayTitle">Log a payment</h2>
+      <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
+    </div>
+    <div class="modal-body">
+      <p class="item-msg full" id="ccPayMsg"></p>
+      <div class="field full"><label for="p-amount" id="ccPayAmtLabel">Amount paid</label>
+        <input id="p-amount" name="amount" type="number" step="0.01" placeholder="0.00">
+        <div class="cc-quick" id="ccQuick"></div>
+        <small id="ccPayHint"></small></div>
+      <div class="field full" id="ccPayDateField"><label for="p-date">Paid on</label><input id="p-date" name="date" type="hidden" data-datepicker data-placeholder="Pick a date"></div>
+      <div class="field full" id="ccPayAcctField"><label for="p-acct">Paid from <em>optional</em></label><select id="p-acct" name="account"></select></div>
+      <div class="field full"><label for="p-note">Note <em>optional</em></label><input id="p-note" name="note" maxlength="80" autocomplete="off" placeholder="e.g. paid early"></div>
+      <p class="form-error" id="ccPayError" hidden></p>
+    </div>
+    <div class="modal-foot">
+      <span class="grow"></span>
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="submit" class="btn dark" id="ccPayGo"><i data-ic="check"></i>Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- credit cards: every payment on one card -->
+<dialog id="ccHistModal" class="modal wide">
+  <div class="modal-head">
+    <h2 id="ccHistTitle">Payments</h2>
+    <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
+  </div>
+  <div class="hist-body" id="ccHistBody"></div>
+  <div class="modal-foot">
+    <button type="button" class="btn" id="ccHistEdit"><i data-ic="edit"></i>Edit card</button>
+    <span class="grow"></span>
+    <button type="button" class="btn" id="ccHistPay"><i data-ic="check"></i>Log payment</button>
+    <button type="button" class="btn dark" data-close>Done</button>
+  </div>
+</dialog>
+
 <dialog id="modal" class="modal">
   <form id="expForm" novalidate>
     <div class="modal-head">
-      <h2 id="modalTitle">Add expense</h2>
+      <h2 id="modalTitle">Add bill</h2>
       <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
     </div>
     <div class="modal-body">
@@ -226,11 +512,12 @@
       <div class="field"><label for="f-amount" id="f-amount-label">Amount</label><input id="f-amount" name="amount" type="number" step="0.01" min="0" placeholder="0.00"></div>
       <div class="field"><label for="f-freq">Repeats</label><select id="f-freq" name="freq"></select></div>
       <div class="field"><label for="f-start">Deduction date</label><input id="f-start" name="start" type="hidden" data-datepicker data-placeholder="Pick a date">
-        <small>Any date it gets deducted (e.g. the next one). It repeats from here.</small></div>
+        <small>Any date it gets deducted (e.g. the next one). It repeats from here. Changing it later keeps past deadlines as they were.</small></div>
       <div class="field"><label for="f-end">End date <em>optional</em></label><input id="f-end" name="end" type="hidden" data-datepicker data-clearable data-placeholder="No end date">
         <small>Leave empty if it never ends.</small></div>
       <div class="field"><label for="f-cat">Category</label><select id="f-cat" name="category"></select></div>
       <div class="field"><label for="f-acct">Paid from <em>optional</em></label><select id="f-acct" name="account"></select></div>
+      <div class="field full" id="movePays" hidden><label class="check"><input type="checkbox" name="movePays"> <span id="movePaysText"></span></label></div>
       <div class="field full varies-box">
         <label class="check"><input type="checkbox" name="varies"> <span>Amount changes each time <em>e.g. water, electricity</em></span></label>
         <div id="variesMore" hidden>

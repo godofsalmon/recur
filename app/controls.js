@@ -1,9 +1,9 @@
 'use strict';
-/* Custom neo-brutalist form controls: dropdown (wraps a hidden <select>),
+/* Custom form controls: dropdown (wraps a hidden <select>),
    date picker (wraps a hidden <input data-datepicker>) and a suggestion
    combobox (<input data-combo="datalistId">). The hidden native element keeps
    the value and still fires 'change', so the rest of the app reads it as usual.
-   Uses the date helpers (toISO, fromISO, today, addDays, fmtLong) from app.js. */
+   Uses esc and the date helpers (toISO, fromISO, today, addDays, fmtLong) from app.js. */
 const Controls = (() => {
   const svg = p => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
   const CHEV = svg('<path d="m6 9 6 6 6-6"/>');
@@ -11,7 +11,6 @@ const Controls = (() => {
   const TICK = svg('<path d="M20 6 9 17l-5-5"/>');
   const LEFT = svg('<path d="m15 18-6-6 6-6"/>');
   const RIGHT = svg('<path d="m9 18 6-6-6-6"/>');
-  const escH = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   // ---------------------------------------------------------- shared popup
   let open = null; // { pop, anchor, onKey }
@@ -81,7 +80,7 @@ const Controls = (() => {
     btn.innerHTML = `<span class="dd-val"></span>${CHEV}`;
     sel.hidden = true; sel.tabIndex = -1;
     sel.after(btn);
-    sel._dd = btn; btn._sel = sel;
+    sel._dd = btn;
     syncSelect(sel);
 
     let active = 0;
@@ -114,7 +113,7 @@ const Controls = (() => {
       });
       pop.setAttribute('role', 'listbox');
       pop.innerHTML = [...sel.options].map((o, i) =>
-        `<div class="dd-opt${i === sel.selectedIndex ? ' selected' : ''}${o.disabled ? ' disabled' : ''}" role="option" data-i="${i}"${o.disabled ? ' aria-disabled="true"' : ''}${o.value === '__new__' ? ' data-new' : ''}>${TICK}<span>${escH(o.text)}</span></div>`).join('');
+        `${o.parentElement.tagName === 'OPTGROUP' && !o.previousElementSibling ? `<div class="dd-group" role="presentation">${esc(o.parentElement.label)}</div>` : ''}<div class="dd-opt${i === sel.selectedIndex ? ' selected' : ''}${o.disabled ? ' disabled' : ''}" role="option" data-i="${i}"${o.disabled ? ' aria-disabled="true"' : ''}${o.value === '__new__' ? ' data-new' : ''}>${TICK}<span>${esc(o.text)}</span></div>`).join('');
       pop.addEventListener('mousedown', e => e.preventDefault());
       pop.addEventListener('click', e => { const o = e.target.closest('.dd-opt'); if (o) choose(+o.dataset.i); });
       pop.addEventListener('mousemove', e => { const o = e.target.closest('.dd-opt'); if (o && +o.dataset.i !== active) { active = +o.dataset.i; paint(pop); } });
@@ -141,7 +140,7 @@ const Controls = (() => {
     }
     btn.innerHTML = `${CAL}<span class="dd-val"></span>${CHEV}`;
     input.after(btn);
-    input._dd = btn; btn._input = input;
+    input._dd = btn;
     syncDate(input);
 
     let view, focus; // first-of-month shown, keyboard-focused day
@@ -152,7 +151,7 @@ const Controls = (() => {
       input.dispatchEvent(new Event('change', { bubbles: true }));
     };
     const draw = pop => {
-      const y = view.getFullYear(), m = view.getMonth();
+      const m = view.getMonth();
       const start = addDays(view, -((view.getDay() + 6) % 7)); // Monday-first, always 6 rows
       const sel = input.value, t = toISO(today()), f = toISO(focus);
       let days = '';
@@ -256,7 +255,7 @@ const Controls = (() => {
         pop.addEventListener('click', e => { const o = e.target.closest('.dd-opt'); if (o) pick(items[+o.dataset.i]); });
       }
       const cur = input.value.trim().toLowerCase();
-      pop.innerHTML = items.map((v, i) => `<div class="dd-opt${v.toLowerCase() === cur ? ' selected' : ''}" role="option" data-i="${i}">${TICK}<span>${escH(v)}</span></div>`).join('');
+      pop.innerHTML = items.map((v, i) => `<div class="dd-opt${v.toLowerCase() === cur ? ' selected' : ''}" role="option" data-i="${i}">${TICK}<span>${esc(v)}</span></div>`).join('');
       place();
     };
     input.addEventListener('focus', () => openList(true));
@@ -336,7 +335,7 @@ const Controls = (() => {
     });
     pop.setAttribute('role', 'menu');
     pop.innerHTML = items.map((it, i) =>
-      `<div class="dd-opt menu-opt${it.disabled ? ' disabled' : ''}" role="menuitem" data-i="${i}"${it.disabled ? ' aria-disabled="true"' : ''}>${it.icon || ''}<span>${escH(it.label)}</span></div>`).join('');
+      `<div class="dd-opt menu-opt${it.disabled ? ' disabled' : ''}" role="menuitem" data-i="${i}"${it.disabled ? ' aria-disabled="true"' : ''}>${it.icon || ''}<span>${esc(it.label)}</span></div>`).join('');
     pop.addEventListener('mousedown', e => e.preventDefault());
     pop.addEventListener('click', e => { e.stopPropagation(); const o = e.target.closest('.dd-opt'); if (o) run(+o.dataset.i); });
     pop.addEventListener('mousemove', e => { const o = e.target.closest('.dd-opt'); if (o && !items[+o.dataset.i].disabled) { active = +o.dataset.i; paint(); } });
@@ -372,13 +371,12 @@ const Controls = (() => {
         pop.addEventListener('click', e => { e.stopPropagation(); const o = e.target.closest('.dd-opt'); if (o) choose(+o.dataset.i); });
         pop.addEventListener('mousemove', e => { const o = e.target.closest('.dd-opt'); if (o) { active = +o.dataset.i; paint(); } });
       }
-      pop.innerHTML = (title ? `<div class="sg-title">${escH(title)}</div>` : '') + items.map((it, i) =>
-        `<div class="dd-opt sg-opt" role="option" data-i="${i}"><span class="sg-main"><span class="sg-label">${escH(it.label)}</span>${it.tag ? `<span class="sg-tag">${escH(it.tag)}</span>` : ''}</span>${it.meta ? `<span class="sg-meta">${escH(it.meta)}</span>` : ''}</div>`).join('');
+      pop.innerHTML = (title ? `<div class="sg-title">${esc(title)}</div>` : '') + items.map((it, i) =>
+        `<div class="dd-opt sg-opt" role="option" data-i="${i}"><span class="sg-main"><span class="sg-label">${esc(it.label)}</span>${it.tag ? `<span class="sg-tag">${esc(it.tag)}</span>` : ''}</span>${it.meta ? `<span class="sg-meta">${esc(it.meta)}</span>` : ''}</div>`).join('');
       place();
     };
     input.addEventListener('input', refresh);
     input.addEventListener('blur', () => { if (open?.anchor === input) close(); });
-    input._suggestRefresh = refresh;
   }
 
   // ---------------------------------------------------------- public

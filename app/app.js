@@ -6,9 +6,17 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+// ids go into the page as they are, so one from a file is only kept when it looks like an id
+const cleanId = v => (/^[\w-]{1,60}$/.test(v ?? '') ? String(v) : uid());
+// money typed into a field, to the cent (NaN when it's blank)
+const readAmt = el => round2(parseFloat(el.value));
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const isHex = c => /^#[0-9a-f]{6}$/i.test(c);
+// err = errorIn('#someError'); err('Pick the date.') shows the message in that form
+const errorIn = sel => msg => { const p = $(sel); p.textContent = msg; p.hidden = false; };
+const billById = id => state.expenses.find(x => x.id === id);
 
 const ICONS = {
-  logo: '<rect x="3" y="3" width="18" height="18"/><rect x="8" y="8" width="8" height="8" fill="currentColor"/>',
   grid: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   calendar: '<rect x="3" y="4" width="18" height="18"/><path d="M16 2v4M8 2v4M3 10h18"/>',
@@ -41,6 +49,9 @@ const ICONS = {
   more: '<circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/>',
   columns: '<rect x="3" y="3" width="18" height="18"/><path d="M9 3v18M15 3v18"/>',
   history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
+  cart: '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.6 12.2a1 1 0 0 0 1 .8h9.8a1 1 0 0 0 1-.8L21 7H6"/>',
+  card: '<rect x="2" y="5" width="20" height="14"/><path d="M2 10h20M6 15h4"/>',
+  cash: '<rect x="2" y="6" width="20" height="12"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
   eraser: '<path d="m7 21-4-4 10-10 8 8-6 6zM21 21H7M9 11l6 6"/>',
 };
 const ic = name => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -50,6 +61,8 @@ const hydrateIcons = (root = document) => $$('i[data-ic]', root).forEach(el => {
 const pad = n => String(n).padStart(2, '0');
 const toISO = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const fromISO = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+// a real calendar date written as YYYY-MM-DD (not 2026-02-31)
+const isISO = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && toISO(fromISO(s)) === s;
 const today = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const daysInMonth = (y, m) => new Date(y, m + 1, 0).getDate();
@@ -89,20 +102,61 @@ function firstIndexOnOrAfter(e, from) {
   while (occ(e, n) < from) n++;
   return n;
 }
+// e.pauses: [{ from, to }] — deadlines from `from` up to the day before `to` were skipped ('' = still
+// paused). Deadlines before a pause keep counting, and so does one you marked paid anyway.
+const inPause = (e, iso) => e.pauses.some(p => iso >= p.from && (!p.to || iso < p.to));
+// e.schedLog: [{ to, start, freq }] sorted by `to` — the date and repeat it had for deadlines before `to`.
+// Written by changeSchedule(), so moving a bill or changing how often it repeats doesn't rewrite its past.
+const schedules = e => [...(e.schedLog || []), { start: e.start, freq: e.freq, to: '' }];
+const firstDay = e => fromISO(schedules(e).map(s => s.start).sort()[0]);
+const halfPeriod = freq => { const f = FREQS[freq]; return (f.days || f.months * 30) / 2; };
 function occurrencesBetween(e, a, b) {
-  if (!e.active) return [];
+  if (!e.active && !e.pauses?.length) return [];
   const out = [], end = e.end ? fromISO(e.end) : null;
-  let n = firstIndexOnOrAfter(e, a);
-  for (let i = 0; i < 600; i++, n++) {
-    const d = occ(e, n);
-    if (d > b || (end && d > end)) break;
-    out.push(d);
+  let since = a;
+  for (const s of schedules(e)) {
+    const until = s.to ? fromISO(s.to) : null;
+    let n = firstIndexOnOrAfter(s, since);
+    for (let i = 0; i < 600; i++, n++) {
+      const d = occ(s, n);
+      if (d > b || (end && d > end) || (until && d >= until)) break;
+      if (e.pauses?.length && inPause(e, toISO(d)) && !isMarkedPaid(e, d)) continue;
+      out.push(d);
+    }
+    if (until > since) since = until;
   }
   return out;
 }
+// Call before giving a bill a new start date or repeat. A deadline that only moved a little (less than half a
+// period, or within its month) stays one deadline: when it's paid the new date isn't due again, when it isn't it
+// moves to the new date.
+function changeSchedule(e, start, freq) {
+  const t = today(), dues = occurrencesBetween({ ...e, active: true }, firstDay(e), addDays(t, 400));
+  const past = dues.filter(d => d < t || isMarkedPaid(e, d)), made = fromISO(e.created);
+  if (!past.some(d => d >= made || isMarkedPaid(e, d))) return; // nothing tracked yet: just correct it
+  const near = Math.min(halfPeriod(e.freq), halfPeriod(freq)), span = Math.max(31, Math.ceil(near)), monthly = FREQS[e.freq].months && FREQS[freq].months;
+  const newDate = d => {
+    const l = occurrencesBetween({ start, freq, end: e.end, active: true }, addDays(d, -span), addDays(d, span)), close = l.filter(x => Math.abs(diffDays(x, d)) < near);
+    return close.find(x => x >= d) || (monthly && l.find(x => toISO(x).slice(0, 7) === toISO(d).slice(0, 7))) || close[0];
+  };
+  const open = past.at(-1), last = past.filter(d => isPaid(e, d)).at(-1), afterLast = last ? addDays(last, 1) : null;
+  let to = afterLast > t ? afterLast : t;
+  const moved = newDate(open);
+  if (isPaid(e, open)) { if (moved >= to) to = addDays(moved, 1); }
+  else if (moved) { to = moved < open ? moved : open; if (afterLast > to) to = afterLast; }
+  const iso = toISO(to);
+  e.schedLog = [...(e.schedLog || []).map(s => (s.to > iso ? { ...s, to: iso } : s)), { to: iso, start: e.start, freq: e.freq }]
+    .filter((s, i, l) => !i || s.to > l[i - 1].to);
+  // a real amount already entered for an unpaid deadline goes with it to the new date
+  for (const d of dues) {
+    const k = toISO(d), v = actualMap(e)[k], x = d >= to && v !== undefined && newDate(d);
+    if (x && +x !== +d) { delete e.actual[k]; e.actual[toISO(x)] = v; }
+  }
+}
 function nextDue(e, from = today()) {
   if (!e.active) return null;
-  const d = occ(e, firstIndexOnOrAfter(e, from));
+  const since = e.schedLog?.length ? fromISO(e.schedLog.at(-1).to) : from;
+  const d = occ(e, firstIndexOnOrAfter(e, since > from ? since : from));
   return e.end && d > fromISO(e.end) ? null : d;
 }
 const isEnded = e => e.end && fromISO(e.end) < today();
@@ -111,10 +165,9 @@ const isEnded = e => e.end && fromISO(e.end) < today();
 // Fixed bills use e.amount. Bills whose amount changes (e.varies, e.g. water, electricity)
 // treat e.amount as the estimate and keep the real amount per deadline in e.actual
 // (ISO date → number), entered when paying or as soon as the bill arrives.
-const round2 = n => Math.round(n * 100) / 100;
+const round2 = n => Math.round(n * 100) / 100 + 0; // + 0 turns -0 into 0, so it never shows as "-₱0.00"
 const actualMap = e => (e.actual && typeof e.actual === 'object' && !Array.isArray(e.actual) ? e.actual : (e.actual = {}));
 const actualOf = (e, d) => (e.varies ? actualMap(e)[toISO(d)] ?? null : null);
-// With "update the estimate" on, the estimate is the average of the last 3 real amounts
 // e.amountLog: [{ to: ISO, amount }] sorted by `to` — the amount that applied to deadlines
 // before `to`. Written when an expense's amount is edited, so past deadlines keep the price
 // they had (a subscription going up doesn't rewrite your history).
@@ -125,6 +178,7 @@ function baseAmount(e, d) {
   }
   return e.amount;
 }
+// With "update the estimate" on, the estimate is the average of the last 3 real amounts
 function estimateOf(e, d) {
   if (!e.varies || !e.autoEst) return baseAmount(e, d);
   const last = Object.entries(actualMap(e)).sort(([a], [b]) => (a < b ? 1 : -1)).slice(0, 3).map(([, v]) => v);
@@ -143,7 +197,10 @@ function upcoming(a, b) {
   for (const e of state.expenses) for (const d of occurrencesBetween(e, a, b)) out.push({ e, d });
   return out.sort((x, y) => x.d - y.d || amtFor(y.e, y.d) - amtFor(x.e, x.d));
 }
-const sumOf = list => list.reduce((s, x) => s + amtFor(x.e, x.d), 0);
+const sumOf = list => round2(list.reduce((s, x) => s + amtFor(x.e, x.d), 0));
+// Everything that went (or will go) out on bills in a span: the bills you have, plus what deleted ones
+// (state.gone) had already cost. For the monthly totals, so deleting a bill doesn't rewrite the past.
+const billsInSpan = (a, b) => [...upcoming(a, b), ...state.gone.flatMap(e => occurrencesBetween(e, a, b).filter(d => isPaid(e, d)).map(d => ({ e, d })))];
 const anyEstimate = list => list.some(x => isEstimate(x.e, x.d));
 // total of a list of bills; starts with ~ when any of them is still an estimate
 const sumText = (list, fmt = money) => `${anyEstimate(list) ? '~' : ''}${fmt(sumOf(list))}`;
@@ -153,12 +210,13 @@ const sumText = (list, fmt = money) => `${anyEstimate(list) ? '~' : ''}${fmt(sum
 // Autopay deadlines count as paid once the date has passed; manual ones only when marked.
 const paidMap = e => (e.paid && typeof e.paid === 'object' && !Array.isArray(e.paid) ? e.paid : (e.paid = {}));
 const isMarkedPaid = (e, d) => !!paidMap(e)[toISO(d)];
-const isPaid = (e, d) => isMarkedPaid(e, d) || (!!e.autopay && d < today());
+// e.autoFrom: autopay was switched on that day, so earlier deadlines still have to be marked by hand
+const isPaid = (e, d) => isMarkedPaid(e, d) || (!!e.autopay && d < today() && (!e.autoFrom || toISO(d) >= e.autoFrom));
 const unpaid = list => list.filter(x => !isPaid(x.e, x.d));
 // Manual deadlines that have passed without being marked paid (only since the expense was
 // added — older dates were before you started tracking it — and at most 90 days back).
 function overdueFor(e) {
-  if (e.autopay || !e.active) return [];
+  if (!e.active) return [];
   const t = today(), created = e.created ? fromISO(e.created) : t;
   const from = new Date(Math.max(created, addDays(t, -90)));
   return occurrencesBetween(e, from, addDays(t, -1)).filter(d => !isPaid(e, d));
@@ -166,6 +224,7 @@ function overdueFor(e) {
 const overdueAll = () => state.expenses.flatMap(e => overdueFor(e).map(d => ({ e, d }))).sort((x, y) => x.d - y.d);
 // The deadline that needs attention next: the oldest overdue one, else the next unpaid one.
 function openDue(e) {
+  if (!e.active) return null;
   const od = overdueFor(e)[0];
   if (od) return od;
   const t = today();
@@ -173,23 +232,42 @@ function openDue(e) {
   return null;
 }
 function togglePaid(id, iso) {
-  const e = state.expenses.find(x => x.id === id);
+  const e = billById(id);
   if (!e) return;
-  const m = paidMap(e), d = fromISO(iso), was = !!m[iso];
+  const m = paidMap(e), d = fromISO(iso), before = m[iso], was = !!before;
   if (was) delete m[iso]; else m[iso] = toISO(today());
   save(); render();
-  toast(was ? `${e.name} · ${fmtShort(d)} marked unpaid` : `${e.name} · ${fmtShort(d)} marked paid`, false, () => togglePaid(id, iso));
+  toast(was ? `${e.name} · ${fmtShort(d)} marked unpaid` : `${e.name} · ${fmtShort(d)} marked paid`, false, () => { if (was) m[iso] = before; else delete m[iso]; save(); render(); });
+}
+
+// pause or resume a bill: deadlines while it's paused are skipped for good, not owed later
+function togglePause(id) {
+  const e = [...state.expenses, ...state.plans].find(x => x.id === id); if (!e) return;
+  const t = toISO(today());
+  e.pauses ||= [];
+  if (e.active) e.pauses.push({ from: t, to: '' });
+  else e.pauses = e.pauses.map(p => (p.to ? p : { ...p, to: t })).filter(p => p.from < p.to);
+  e.active = !e.active;
+  save(); render();
+  toast(`${e.name} ${e.active ? 'resumed' : 'paused'}`);
 }
 
 // ---------------------------------------------------------------- state
 const KEY = 'recur.data.v1';
+const DAILY = 'recur.data.daily';     // { date, data }: a copy of the saved data, made once a day, in case it gets damaged
+const DAMAGED = 'recur.data.damaged'; // saved data that couldn't be read, kept so it can be saved to a file (Settings)
+let lastRaw = null;  // what this window last read or saved, to notice another RECUR window saving
+let loadMsg = '';    // shown once at startup when something was wrong with the saved data
+let badBills = 0;    // bills cleanBills() had to leave out
+let planAdded = [];  // earnings syncPlans() just added by itself, to mention them once
 const DEFAULT_CATS = ['Housing', 'Utilities', 'Subscriptions', 'Insurance', 'Loans & Credit', 'Phone & Internet', 'Transport', 'Health', 'Savings', 'Other'];
-// Category colours: the palette's light tones plus lighter tints of tea, red passion and lavender.
+// Colours for categories, cards, accounts and notes.
 // All carry muted-black text at 5:1 or better.
-const PALETTE = ['#EAC119', '#ED773C', '#808BC5', '#9ED6DF', '#E68E8B', '#B7BDE2', '#F4B48E', '#EAA7C7', '#93C4B8', '#CFC5B3'];
-// Colours from the previous palette, in the same order, so saved categories move to the new look
-const OLD_PALETTE = ['#FFE45E', '#FF8C82', '#4FD1C5', '#A78BFA', '#FFB86B', '#7CB7FF', '#9BE38B', '#F9A8D4', '#B5E8F7', '#D6D3CB'];
-const migrateColor = c => { const i = OLD_PALETTE.indexOf(String(c).toUpperCase()); return i >= 0 ? PALETTE[i] : c; };
+const PALETTE = ['#FFC93C', '#FF7A5C', '#A47BFF', '#A9D7FF', '#FF8FA3', '#CDB4FF', '#FFB08A', '#FF7AC0', '#2DD27A', '#CFCFCF', '#5BA8FF'];
+// Colours from the two earlier palettes, in the same order, so saved ones move to the closest new colour (custom colours stay)
+const OLD_PALETTES = [['#EAC119', '#ED773C', '#808BC5', '#9ED6DF', '#E68E8B', '#B7BDE2', '#F4B48E', '#EAA7C7', '#93C4B8', '#CFC5B3'],
+  ['#FFE45E', '#FF8C82', '#4FD1C5', '#A78BFA', '#FFB86B', '#7CB7FF', '#9BE38B', '#F9A8D4', '#B5E8F7', '#D6D3CB']];
+const migrateColor = c => { for (const p of OLD_PALETTES) { const i = p.indexOf(String(c).toUpperCase()); if (i >= 0) return PALETTE[i]; } return c; };
 const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'NZD', 'PHP', 'INR', 'SGD', 'JPY', 'CHF', 'ZAR', 'MXN', 'BRL', 'AED'];
 
 function defaultColor(name) {
@@ -213,14 +291,12 @@ const mixHex = (a, b, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice
   .toString(16).padStart(2, '0')).join('');
 const tagCache = {};
 function tagColors(color) {
-  const c = /^#[0-9a-f]{6}$/i.test(color) ? color.toUpperCase() : '#CFC5B3';
+  const c = isHex(color) ? color.toUpperCase() : '#CFC5B3';
   if (tagCache[c]) return tagCache[c];
   let out = contrast(c, INK) >= 4.5 ? { bg: c, fg: INK } : contrast(c, '#FFFFFF') >= 4.5 ? { bg: c, fg: '#FFFFFF' } : null;
   for (let t = 0.1; !out; t += 0.1) { const b = mixHex(c, '#FFFFFF', Math.min(t, 1)); if (contrast(b, INK) >= 4.5) out = { bg: b, fg: INK }; }
   return (tagCache[c] = out);
 }
-// inline style for anything that shows text on a category colour
-const tagStyle = name => { const { bg, fg } = tagColors(catColor(name)); return `background:${bg};color:${fg};--cat:${bg}`; };
 
 // Categories and "paid from" accounts are user-managed lists. Expenses store the
 // name; syncLists() adds any name an expense uses that the list doesn't have yet.
@@ -228,31 +304,93 @@ function cleanLists(l) {
   const ok = x => x && typeof x.name === 'string' && x.name.trim();
   return {
     categories: (Array.isArray(l?.categories) ? l.categories : []).filter(ok)
-      .map(c => ({ id: String(c.id || uid()), name: c.name.trim().slice(0, 40), color: /^#[0-9a-f]{6}$/i.test(c.color) ? migrateColor(c.color) : defaultColor(c.name) })),
+      .map(c => ({ id: cleanId(c.id), name: c.name.trim().slice(0, 40), color: isHex(c.color) ? migrateColor(c.color) : defaultColor(c.name) })),
     accounts: (Array.isArray(l?.accounts) ? l.accounts : []).filter(ok)
-      .map(a => ({ id: String(a.id || uid()), name: a.name.trim().slice(0, 40) })),
+      .map(a => ({ id: cleanId(a.id), name: a.name.trim().slice(0, 40), main: !!a.main, checks: cleanChecks(a.checks) })),
   };
 }
 function syncLists(s = state) {
   const cats = s.lists.categories, accts = s.lists.accounts;
-  for (const e of s.expenses) {
+  // a credit card is a "paid from" choice by itself (see acctOptions), so an account with its name and no balance is that card
+  const cardFor = n => (s.cards || []).find(c => typeof c?.name === 'string' && c.name.trim().toLowerCase() === String(n).trim().toLowerCase());
+  for (let i = accts.length - 1; i >= 0; i--) {
+    const c = !accts[i].checks?.length && cardFor(accts[i].name);
+    if (!c) continue;
+    for (const e of [...s.expenses, ...(s.spend || []), ...(s.earn || []), ...(s.plans || []), ...(s.pays || [])]) if (e.account === accts[i].name) e.account = c.name;
+    accts.splice(i, 1);
+  }
+  for (const e of [...s.expenses, ...(s.spend || []), ...(s.earn || []), ...(s.plans || []), ...(s.cards || []).flatMap(c => c?.payments || [])]) {
     if (e.category && !cats.some(c => c.name === e.category)) cats.push({ id: uid(), name: e.category, color: defaultColor(e.category) });
-    if (e.account && !accts.some(a => a.name === e.account)) accts.push({ id: uid(), name: e.account });
+    if (e.account && !accts.some(a => a.name === e.account) && !cardFor(e.account)) accts.push({ id: uid(), name: e.account });
   }
   if (!cats.length) cats.push({ id: uid(), name: 'Other', color: defaultColor('Other') });
 }
 
-function loadState() {
-  let s = null;
-  try { s = JSON.parse(localStorage.getItem(KEY)); } catch { /* corrupt → fresh */ }
-  s = s && typeof s === 'object' ? s : {};
-  s.expenses = Array.isArray(s.expenses) ? s.expenses : [];
-  s.settings = Object.assign({ currency: 'USD', soonDays: 7, balance: '', theme: 'light' }, s.settings);
-  s.lists = s.lists ? cleanLists(s.lists)
-    : { categories: DEFAULT_CATS.map(name => ({ id: uid(), name, color: defaultColor(name) })), accounts: [] };
+// Saved data or a backup → a complete state with every part checked. Unreadable bills are counted in badBills.
+function normalize(d) {
+  badBills = 0; planAdded = [];
+  const s = {
+    expenses: cleanBills(d.expenses), settings: cleanSettings(d.settings),
+    lists: d.lists ? cleanLists(d.lists)
+      : { categories: DEFAULT_CATS.map(name => ({ id: uid(), name, color: defaultColor(name) })), accounts: [] },
+    notes: cleanNotes(d.notes), cards: cleanCards(d.cards), spend: cleanSpend(d.spend), earn: cleanEarn(d.earn),
+    pays: cleanPays(d.pays), moves: cleanMoves(d.moves), gone: cleanBills(d.gone), plans: cleanPlans(d.plans),
+  };
+  // bills paused before 1.3.0 have no pause date: use the day after the last payment
+  for (const e of s.expenses) {
+    if (e.active || e.pauses.some(p => !p.to)) continue;
+    const done = [...Object.keys(e.paid), ...s.pays.filter(p => p.bill === e.id).map(p => p.iso)].sort().pop();
+    e.pauses.push({ from: done ? toISO(addDays(fromISO(done), 1)) : e.start, to: '' });
+  }
+  syncPlans(s);
   syncLists(s);
-  s.notes = cleanNotes(s.notes);
+  syncPays(s);
   return s;
+}
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const parseObj = raw => { try { const d = JSON.parse(raw); return isObj(d) ? d : null; } catch { return null; } };
+function loadState() {
+  const raw = lastRaw = localStorage.getItem(KEY);
+  loadMsg = '';
+  if (raw === null) return normalize({});
+  const keep = () => { try { localStorage.setItem(DAMAGED, raw); } catch { /* full */ } };
+  const d = parseObj(raw);
+  if (d) {
+    const s = normalize(d);
+    if (badBills) { keep(); loadMsg = `${count(badBills, 'damaged bill')} couldn't be read and ${badBills === 1 ? 'was' : 'were'} left out. Settings has a copy of the damaged data.`; }
+    return s;
+  }
+  keep();
+  const daily = parseObj(localStorage.getItem(DAILY)), old = parseObj(daily?.data);
+  loadMsg = old ? `Your saved data was damaged. RECUR put back its own copy from ${isISO(daily.date) ? fmtShort(fromISO(daily.date)) : 'earlier'}. Check your latest entries.`
+    : "Your saved data was damaged and couldn't be read. If you have a backup, import it in Settings.";
+  return normalize(old || {});
+}
+function cleanSettings(x) {
+  const o = isObj(x) ? x : {}, n = parseInt(o.soonDays);
+  return {
+    currency: /^[A-Z]{3}$/.test(o.currency) ? o.currency : 'USD', soonDays: Math.min(60, Math.max(1, n || 7)),
+    balance: o.balance === '' || o.balance == null || !isFinite(+o.balance) ? '' : String(o.balance),
+    theme: o.theme === 'dark' ? 'dark' : 'light', balAcct: String(o.balAcct || ''), notify: !!o.notify,
+  };
+}
+function cleanBills(arr) {
+  if (!Array.isArray(arr)) return [];
+  const num = v => v !== '' && v !== null && typeof v !== 'boolean' && isFinite(+v) && +v >= 0;
+  const map = (o, ok, val) => Object.fromEntries(Object.entries(isObj(o) ? o : {}).filter(([k, v]) => isISO(k) && ok(v)).map(([k, v]) => [k, val(k, v)]));
+  const good = arr.filter(e => isObj(e) && String(e.name ?? '').trim() && num(e.amount) && Object.hasOwn(FREQS, e.freq) && isISO(e.start));
+  badBills += arr.length - good.length;
+  return good.map(e => ({
+    id: cleanId(e.id), name: String(e.name).slice(0, 60), amount: round2(+e.amount), freq: e.freq, start: e.start, end: isISO(e.end) ? e.end : '',
+    category: String(e.category || 'Other').slice(0, 40), account: String(e.account || '').slice(0, 40), autopay: !!e.autopay, autoFrom: e.autopay && isISO(e.autoFrom) ? e.autoFrom : '',
+    notes: String(e.notes || ''), active: e.active !== false, created: isISO(e.created) ? e.created : toISO(today()),
+    varies: !!e.varies, autoEst: !!e.autoEst,
+    amountLog: (Array.isArray(e.amountLog) ? e.amountLog : []).filter(x => x && isISO(x.to) && num(x.amount)).map(x => ({ to: x.to, amount: round2(+x.amount) })).sort((a, b) => (a.to < b.to ? -1 : 1)),
+    actual: map(e.actual, num, (k, v) => round2(+v)),
+    paid: map(e.paid, v => !!v, (k, v) => (isISO(v) ? v : k)),
+    schedLog: (Array.isArray(e.schedLog) ? e.schedLog : []).filter(x => x && isISO(x.to) && isISO(x.start) && Object.hasOwn(FREQS, x.freq)).map(x => ({ to: x.to, start: x.start, freq: x.freq })).sort((a, b) => (a.to < b.to ? -1 : 1)),
+    pauses: (Array.isArray(e.pauses) ? e.pauses : []).filter(p => p && isISO(p.from) && (isISO(p.to) || (!p.to && e.active === false))).map(p => ({ from: p.from, to: p.to || '' })),
+  }));
 }
 
 // Notes: free-form lists (not scheduled). Each has 2–4 typed columns; cells are stored as strings.
@@ -262,7 +400,7 @@ const parseAmt = v => { const s = String(v ?? '').replace(/[^\d.\-]/g, ''); cons
 function cleanCell(type, v) {
   v = v == null ? '' : String(v);
   if (type === 'check') return v === '1' || v === 'true' ? '1' : '';
-  if (type === 'date') return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '';
+  if (type === 'date') return isISO(v) ? v : '';
   if (type === 'amount') return parseAmt(v) === null ? '' : v.trim().slice(0, 20);
   return v.slice(0, 200);
 }
@@ -272,16 +410,153 @@ function cleanNotes(arr) {
       .map((c, i) => ({ name: String(c?.name || `Column ${i + 1}`).slice(0, 24), type: NOTE_TYPES[c?.type] ? c.type : 'text' }));
     while (cols.length < 2) cols.push({ name: cols.length ? 'Amount' : 'Item', type: cols.length ? 'amount' : 'text' });
     const rows = (Array.isArray(n.rows) ? n.rows : []).filter(r => r && Array.isArray(r.cells))
-      .map(r => ({ id: String(r.id || uid()), cells: cols.map((c, i) => cleanCell(c.type, r.cells[i])) }));
-    return { id: String(n.id || uid()), title: String(n.title || '').slice(0, 60), color: /^#[0-9a-f]{6}$/i.test(n.color) ? n.color : PALETTE[0], cols, rows };
+      .map(r => ({ id: cleanId(r.id), cells: cols.map((c, i) => cleanCell(c.type, r.cells[i])) }));
+    return { id: cleanId(n.id), title: String(n.title || '').slice(0, 60), color: isHex(n.color) ? migrateColor(n.color) : PALETTE[0], cols, rows };
   });
 }
+// Credit cards: what's owed, the limit, a monthly due day and every payment made.
+// Logging a payment lowers the balance; "Update balance" sets it (new purchases, interest).
+function cleanCards(arr) {
+  const num = v => (v !== '' && v !== null && isFinite(+v) ? round2(+v) : 0);
+  return (Array.isArray(arr) ? arr : []).filter(c => c && typeof c.name === 'string' && c.name.trim()).map(c => ({
+    id: cleanId(c.id), name: c.name.trim().slice(0, 40), color: isHex(c.color) ? migrateColor(c.color) : PALETTE[2],
+    limit: Math.max(0, num(c.limit)), balance: num(c.balance), dueDay: Math.min(31, Math.max(1, parseInt(c.dueDay) || 1)),
+    minPay: Math.max(0, num(c.minPay)), notes: String(c.notes || '').slice(0, 300), created: isISO(c.created) ? c.created : toISO(today()),
+    // min: the monthly payment planned when it was made; full: it paid off everything owed (see ccCovers)
+    payments: (Array.isArray(c.payments) ? c.payments : []).filter(p => p && isISO(p.date) && round2(+p.amount) > 0)
+      .map(p => ({ id: cleanId(p.id), date: p.date, amount: round2(+p.amount), note: String(p.note || '').slice(0, 80), account: String(p.account || '').slice(0, 40), ...(p.min === undefined ? {} : { min: num(p.min), full: !!p.full }) })),
+    // changes to what's owed that the user typed in: amount is + when it went up, - when it went down
+    updates: (Array.isArray(c.updates) ? c.updates : []).filter(x => x && isISO(x.date) && isFinite(+x.amount))
+      .map(x => ({ id: cleanId(x.id), date: x.date, amount: num(x.amount), was: num(x.was), balance: num(x.balance), note: String(x.note || '').slice(0, 80) })),
+  }));
+}
+// Spending: one-off purchases { id, date, item, amount, category, account, note }
+function cleanSpend(arr) {
+  return (Array.isArray(arr) ? arr : []).filter(s => s && isISO(s.date) && round2(+s.amount) > 0 && String(s.item || '').trim()).map(s => ({
+    id: cleanId(s.id), date: s.date, item: String(s.item).trim().slice(0, 60), amount: round2(+s.amount),
+    category: String(s.category || 'Other').slice(0, 40), account: String(s.account || '').slice(0, 40), note: String(s.note || '').slice(0, 120),
+  }));
+}
+// Repeating earnings (a salary): the same shape as a bill, so they share its schedule, pause and autopay rules.
+// `name` is where the money comes from and `type` is used instead of a category. `paid` holds the paydays that are
+// done: received (there's an entry in state.earn with plan + due) or skipped.
+const cleanPlans = arr => (Array.isArray(arr) ? arr : []).flatMap(x => cleanBills([x]).map(e => ({ ...e, category: '', varies: false, type: String(x.type || 'Other').slice(0, 20) })));
+function logPlan(s, p, iso, date, amount, auto) {
+  const x = { id: uid(), date, source: p.name, amount: round2(amount), type: p.type, account: p.account, note: '', plan: p.id, due: iso, auto };
+  s.earn.push(x); paidMap(p)[iso] = date;
+  return x;
+}
+// automatic ones are added once their payday has passed, the same way autopay bills count as paid
+function syncPlans(s = state) {
+  for (const p of s.plans) {
+    if (!p.autopay) continue;
+    const from = fromISO(p.autoFrom > p.created ? p.autoFrom : p.created);
+    for (const d of occurrencesBetween(p, from, addDays(today(), -1))) if (!isMarkedPaid(p, d)) planAdded.push(logPlan(s, p, toISO(d), toISO(d), p.amount, true));
+  }
+}
+// Earnings: money coming in { id, date, source, amount, type, account, note } (see viewEarnings)
+function cleanEarn(arr) {
+  return (Array.isArray(arr) ? arr : []).filter(x => x && isISO(x.date) && round2(+x.amount) > 0 && String(x.source || '').trim()).map(x => ({
+    id: cleanId(x.id), date: x.date, source: String(x.source).trim().slice(0, 60), amount: round2(+x.amount),
+    type: String(x.type || 'Other').slice(0, 20), account: String(x.account || '').slice(0, 40), note: String(x.note || '').slice(0, 120),
+    ...(x.plan && isISO(x.due) ? { plan: cleanId(x.plan), due: x.due, auto: !!x.auto } : {}),
+  }));
+}
+// Account balances. An account in state.lists.accounts gets a balance once it has `checks`: the real
+// balance the user typed in, on a date { id, date, at, balance, eod, seen, note }. The first is the
+// starting balance, the later ones come from "Update balance". The balance now = the last check
+// plus/minus everything after it (see ledger()), so it's never stored and edits/undo just work.
+//  eod  — the check is for the end of a past day, so everything dated that day is already in it
+//  seen — for a check made today: keys of today's entries that were already logged (already in it)
+function cleanChecks(arr) {
+  return (Array.isArray(arr) ? arr : []).filter(c => c && isISO(c.date) && c.balance !== null && isFinite(+c.balance)).map(c => ({
+    id: cleanId(c.id), date: c.date, at: +c.at || 0, balance: round2(+c.balance), eod: !!c.eod,
+    seen: (Array.isArray(c.seen) ? c.seen : []).map(String), note: String(c.note || '').slice(0, 120),
+  }));
+}
+// state.pays: each paid bill as money that left an account { key, bill, iso, date, name, amount, account, auto, est }.
+// Kept as records so that pausing, deleting or moving a bill later doesn't put the money back.
+// A bill with no account gets one too (account ''), so picking an account later doesn't charge it for the past.
+function cleanPays(arr) {
+  return (Array.isArray(arr) ? arr : []).filter(p => p && p.key && isISO(p.date) && isISO(p.iso) && +p.amount >= 0).map(p => ({
+    key: String(p.key), bill: String(p.bill || ''), iso: p.iso, date: p.date, name: String(p.name || '').slice(0, 80), amount: round2(+p.amount),
+    account: String(p.account || '').slice(0, 40), auto: !!p.auto, est: !!p.est, card: !!p.card,
+  }));
+}
+function cleanMoves(arr) {
+  return (Array.isArray(arr) ? arr : []).filter(m => m && isISO(m.date) && round2(+m.amount) > 0).map(m => ({
+    id: cleanId(m.id), date: m.date, from: String(m.from || '').slice(0, 40), to: String(m.to || '').slice(0, 40), amount: round2(+m.amount), note: String(m.note || '').slice(0, 120),
+  }));
+}
+function syncPays(s = state) {
+  const dates = s.lists.accounts.flatMap(a => (a.checks || []).map(c => c.date)).sort();
+  if (!dates.length) return;
+  const from = dates[0], yesterday = addDays(today(), -1);
+  for (const e of s.expenses) {
+    const marks = paidMap(e), near = Math.min(...schedules(e).map(s => halfPeriod(s.freq))); // moving the bill's date a little must not charge it twice
+    s.pays = s.pays.filter(p => p.bill !== e.id || p.auto || marks[p.iso]); // un-marked → the money is back
+    const mine = s.pays.filter(p => p.bill === e.id), charged = d => mine.some(p => p.auto && Math.abs(diffDays(fromISO(p.iso), d)) < near);
+    const post = (iso, date, auto) => {
+      const d = fromISO(iso), p = { key: `b${e.id}|${iso}`, bill: e.id, iso, date, name: e.name, amount: round2(amtFor(e, d)), account: e.account, auto, est: isEstimate(e, d), card: false };
+      s.pays.push(p); mine.push(p);
+    };
+    for (const [iso, on] of Object.entries(marks)) {
+      const day = isISO(on) ? on : iso, had = mine.find(p => p.iso === iso);
+      if (had) had.auto = false;
+      else if (day >= from && !charged(fromISO(iso))) post(iso, day, false);
+    }
+    if (e.autopay) {
+      for (const d of occurrencesBetween(e, fromISO(e.autoFrom > from ? e.autoFrom : from), yesterday)) {
+        const iso = toISO(d);
+        if (!marks[iso] && !mine.some(p => p.iso === iso) && !charged(d)) post(iso, iso, true);
+      }
+    }
+    for (const p of mine) {
+      const d = fromISO(p.iso), est = isEstimate(e, d);
+      p.name = e.name;
+      if (!(p.est && est)) { p.amount = round2(amtFor(e, d)); p.est = est; } // an estimate stays put until the real amount is known
+    }
+  }
+}
 let state = loadState();
-const save = () => { syncLists(); localStorage.setItem(KEY, JSON.stringify(state)); };
+let saveWarn = null;   // the "couldn't save" message on screen
+let wholeUndo = null;  // an Undo that puts everything back (import, erase, sample data): gone once something else is saved
+function save() {
+  syncPlans(); syncLists(); syncPays();
+  wholeUndo?.remove(); wholeUndo = null;
+  const raw = JSON.stringify(state);
+  const put = () => { try { localStorage.setItem(KEY, raw); lastRaw = raw; return true; } catch { return false; } };
+  if (put()) return;
+  try { localStorage.removeItem(DAILY); } catch { /* ignore */ } // make room, then try once more
+  if (!put() && !saveWarn?.isConnected) saveWarn = toast("Couldn't save your last change: storage is full. Export a backup in Settings now.", true, null, 15000);
+}
+// Another RECUR window saved something: use that, so this one can't overwrite it with older data.
+function adopt() {
+  const raw = localStorage.getItem(KEY), d = raw !== lastRaw && parseObj(raw);
+  if (!d) return;
+  lastRaw = raw; state = normalize(d);
+  $$('.toast-undo').forEach(b => b.parentElement.remove()); // they belong to the old data
+  applyTheme(); render();
+}
+window.addEventListener('storage', ev => { if (ev.key === KEY || ev.key === null) adopt(); });
+window.addEventListener('focus', adopt);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) adopt(); });
+const hasData = () => [state.expenses, state.gone, state.spend, state.earn, state.plans, state.cards, state.notes, state.moves].some(l => l.length) || state.lists.accounts.some(hasBal);
+function keepDaily() {
+  const t = toISO(today());
+  if (!lastRaw || !hasData() || parseObj(localStorage.getItem(DAILY))?.date === t) return;
+  try { localStorage.setItem(DAILY, JSON.stringify({ date: t, data: lastRaw })); } catch { /* full: skip it */ }
+}
+// swap in a whole new state (import, erase), with an Undo
+function replaceAll(next, msg) {
+  const prev = state, use = s => { state = s; $$('.toast-undo').forEach(b => b.parentElement.remove()); save(); applyTheme(); render(); };
+  use(next);
+  wholeUndo = toast(msg, false, () => use(prev), 15000);
+}
 const applyTheme = () => { document.documentElement.dataset.theme = state.settings.theme === 'dark' ? 'dark' : 'light'; };
 applyTheme();
 
-const ui = { view: 'overview', calMonth: new Date(today().getFullYear(), today().getMonth(), 1), q: '', cat: '', freq: '', sort: 'next', exView: 'months', status: 'all', period: 'next3' };
+const ui = { view: 'overview', calMonth: new Date(today().getFullYear(), today().getMonth(), 1), q: '', cat: '', freq: '', sort: 'next', exView: 'months', catView: 'bills', status: 'all', period: 'next3', searchFrom: '' };
 
 // ---------------------------------------------------------------- money
 function money(n, compact = false) {
@@ -314,24 +589,39 @@ function whenClass(d) {
   return '';
 }
 const catTag = c => `<span class="cat-tag" style="--cat:${catColor(c)}">${esc(c)}</span>`;
-const autoTag = e => (e.autopay ? `<span class="auto">${ic('zap')}AUTO</span>` : '<span class="manual">MANUAL</span>');
+const autoTag = e => (e.autopay ? `<span class="auto">${ic('zap')}Auto</span>` : '<span class="manual">MANUAL</span>');
 
 // ---------------------------------------------------------------- render shell
-const TITLES = { overview: 'Overview', expenses: 'Expenses', calendar: 'Calendar', notes: 'Notes', lists: 'Lists', settings: 'Settings' };
+const TITLES = { overview: 'Overview', expenses: 'Bills', spending: 'Expenses', earnings: 'Earnings', accounts: 'Accounts', cards: 'Credit cards', notes: 'Notes', lists: 'Categories', settings: 'Settings' };
 
 function render() {
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === ui.view));
   $('#topTitle').textContent = TITLES[ui.view];
   $('#todayChip').textContent = today().toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
-  const view = $('#view');
+  const view = $('#view'), restore = keepTyping(view);
+  if ($('#globalSearch').value !== ui.q) $('#globalSearch').value = ui.q;
   Controls.close();
-  view.innerHTML = updateStrip() + ({ overview: viewOverview, expenses: viewExpenses, calendar: viewCalendar, notes: viewNotes, lists: viewLists, settings: viewSettings })[ui.view]();
+  view.innerHTML = updateStrip() + ({ overview: viewOverview, expenses: viewExpenses, spending: viewSpending, earnings: viewEarnings, accounts: viewAccounts, cards: viewCards, notes: viewNotes, lists: viewLists, settings: viewSettings })[ui.view]();
+  restore();
   Controls.enhance(view);
   renderBell();
   renderNextUp();
   if (histModal.open) drawHistory();
+  if (ccHistModal.open) drawCardHistory();
+  if (acHistModal.open) drawAcctHist();
   if (ui.view === 'overview') { updateBalance(); drawOutlook(); }
   else { outlookObserver?.disconnect(); }
+}
+
+// A half-typed expense or earning survives a re-render (say, ticking a bill in the bell list)
+function keepTyping(view) {
+  const f = view.querySelector('.spend-add'), els = f ? [...f.elements].filter(el => el.id && el.tagName !== 'BUTTON') : [];
+  if (!els.some(el => /text|number/.test(el.type) && el.value)) return () => {};
+  const vals = els.map(el => [el.id, el.value]), at = els.includes(document.activeElement) ? document.activeElement.id : '';
+  return () => {
+    for (const [id, v] of vals) { const el = document.getElementById(id); if (el && (!el.options || [...el.options].some(o => o.value === v))) el.value = v; }
+    if (at) document.getElementById(at)?.focus();
+  };
 }
 
 function pageHead(title, tag, actions = '') {
@@ -347,7 +637,7 @@ const updLink = (cls = 'sm') => {
 function updateStrip() {
   if (!Updater.available() || Updater.hidden()) return '';
   return `<div class="alert-strip update">${ic('sparkle')}<span class="grow">RECUR ${esc(Updater.info.version)} is available (you have ${esc(Updater.current)}).
-    Download it and run the setup; your expenses are kept.</span>${updLink()}<button class="btn sm" data-act="upd-later">Later</button></div>`;
+    Download it and run the setup; your bills are kept.</span>${updLink()}<button class="btn sm" data-act="upd-later">Later</button></div>`;
 }
 function updateRow() {
   const s = Updater.status;
@@ -358,18 +648,18 @@ function updateRow() {
   return `<div class="set-row"><div><div class="lbl">Version ${esc(Updater.current)}</div><div class="hint">${hint}</div></div><div class="head-actions">${act}</div></div>`;
 }
 
-const addBtn = `<button class="btn dark" data-act="add">${ic('plus')}Add expense</button>`;
+const addBtn = `<button class="btn dark" data-act="add">${ic('plus')}Add bill</button>`;
 const exportBtn = `<button class="btn" data-act="export-report">${ic('download')}Export</button>`;
 
 // Tock, the mascot, standing and writing with a big pencil — shown on empty pages.
-// Limbs are an ink stroke with tea on top, for the outlined look. Animated in app.css (.tock-write).
-const LIMB = (d, w = 10) => `<path d="${d}" stroke="#1D1D1B" stroke-width="${w}"/><path d="${d}" stroke="#245E55" stroke-width="${w / 2}"/>`;
+// Limbs are an ink stroke with green on top, for the outlined look. Animated in app.css (.tock-write).
+const LIMB = (d, w = 10) => `<path d="${d}" stroke="#1A1A1A" stroke-width="${w}"/><path d="${d}" stroke="#0F9150" stroke-width="${w / 2}"/>`;
 const TOCK_WRITE = `<svg class="tock-write" viewBox="0 0 170 180" role="img" aria-label="Tock the clock writing with a pencil">
-  <ellipse class="tw-shadow" cx="88" cy="172" rx="62" ry="6" fill="#1D1D1B" opacity=".14"/>
+  <ellipse class="tw-shadow" cx="88" cy="172" rx="62" ry="6" fill="#1A1A1A" opacity=".14"/>
   <path class="scribble" d="M28 166 q4 -6 8 0 t8 0 t8 0" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
   <!-- legs: they start behind the body, so they read as attached -->
   <g fill="none" stroke-linecap="round" stroke-linejoin="round">${LIMB('M85 108 L80 162')}${LIMB('M107 108 L112 162')}</g>
-  <ellipse cx="74" cy="165" rx="10" ry="5" fill="#1D1D1B"/><ellipse cx="118" cy="165" rx="10" ry="5" fill="#1D1D1B"/>
+  <ellipse cx="74" cy="165" rx="10" ry="5" fill="#1A1A1A"/><ellipse cx="118" cy="165" rx="10" ry="5" fill="#1A1A1A"/>
   <!-- pencil arm, behind the body; moves with the pencil -->
   <g class="pencil-move"><g class="pencil-wiggle">
     <g fill="none" stroke-linecap="round" stroke-linejoin="round">${LIMB('M74 92 Q58 98 47 101')}</g>
@@ -378,54 +668,57 @@ const TOCK_WRITE = `<svg class="tock-write" viewBox="0 0 170 180" role="img" ari
   <g class="tw-bob">
     <g class="tw-swing">
       <g fill="none" stroke-linecap="round" stroke-linejoin="round">${LIMB('M122 96 Q137 106 139 124')}</g>
-      <circle cx="139" cy="128" r="7" fill="#F8F5EF" stroke="#1D1D1B" stroke-width="3"/>
+      <circle cx="139" cy="128" r="7" fill="#FFFFFF" stroke="#1A1A1A" stroke-width="3"/>
     </g>
     <g class="tw-head"><g transform="translate(96 84) scale(.5) translate(-150 -150)">
-      <g transform="translate(104 78) rotate(-32)"><path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#EAC119" stroke="#1D1D1B" stroke-width="5" stroke-linejoin="round"/><rect x="-30" y="11" width="60" height="8" rx="4" fill="#EAC119" stroke="#1D1D1B" stroke-width="5"/></g>
-      <g transform="translate(196 78) rotate(32)"><path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#EAC119" stroke="#1D1D1B" stroke-width="5" stroke-linejoin="round"/><rect x="-30" y="11" width="60" height="8" rx="4" fill="#EAC119" stroke="#1D1D1B" stroke-width="5"/></g>
-      <circle cx="158" cy="158" r="74" fill="#1D1D1B"/>
-      <circle cx="150" cy="150" r="74" fill="#ED773C" stroke="#1D1D1B" stroke-width="6"/>
-      <circle cx="150" cy="152" r="54" fill="#F8F5EF" stroke="#1D1D1B" stroke-width="5"/>
-      <g stroke="#1D1D1B" stroke-width="5" stroke-linecap="round"><path d="M150 104v8M150 192v8M102 152h8M190 152h8"/></g>
-      <ellipse cx="121" cy="166" rx="8" ry="5" fill="#EAA7C7"/><ellipse cx="179" cy="166" rx="8" ry="5" fill="#EAA7C7"/>
-      <g class="tw-eyes"><g class="eyes"><ellipse cx="134" cy="146" rx="7" ry="9.5" fill="#1D1D1B"/><ellipse cx="166" cy="146" rx="7" ry="9.5" fill="#1D1D1B"/>
-        <circle cx="136.5" cy="142.5" r="2.6" fill="#F8F5EF"/><circle cx="168.5" cy="142.5" r="2.6" fill="#F8F5EF"/></g></g>
-      <path d="M136 166 Q150 180 164 166" fill="none" stroke="#1D1D1B" stroke-width="5.5" stroke-linecap="round"/>
+      <g transform="translate(104 78) rotate(-32)"><path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#FFC93C" stroke="#1A1A1A" stroke-width="5" stroke-linejoin="round"/><rect x="-30" y="11" width="60" height="8" rx="4" fill="#FFC93C" stroke="#1A1A1A" stroke-width="5"/></g>
+      <g transform="translate(196 78) rotate(32)"><path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#FFC93C" stroke="#1A1A1A" stroke-width="5" stroke-linejoin="round"/><rect x="-30" y="11" width="60" height="8" rx="4" fill="#FFC93C" stroke="#1A1A1A" stroke-width="5"/></g>
+      <circle cx="158" cy="158" r="74" fill="#1A1A1A"/>
+      <circle cx="150" cy="150" r="74" fill="#D92D35" stroke="#1A1A1A" stroke-width="6"/>
+      <circle cx="150" cy="152" r="54" fill="#FFFFFF" stroke="#1A1A1A" stroke-width="5"/>
+      <g stroke="#1A1A1A" stroke-width="5" stroke-linecap="round"><path d="M150 104v8M150 192v8M102 152h8M190 152h8"/></g>
+      <circle class="tw-ck tw-ck-l" cx="121" cy="166" r="7" fill="#FF9FD2"/><circle class="tw-ck tw-ck-r" cx="179" cy="166" r="7" fill="#FF9FD2"/>
+      <g class="tw-eyes"><g class="eyes"><circle cx="134" cy="146" r="8.5" fill="#1A1A1A"/><circle cx="134" cy="142" r="2.9" fill="#FFFFFF"/><circle cx="166" cy="146" r="8.5" fill="#1A1A1A"/><circle cx="166" cy="142" r="2.9" fill="#FFFFFF"/>
+        </g></g>
+      <path class="tw-mouth" d="M136 166 Q150 180 164 166" fill="none" stroke="#1A1A1A" stroke-width="5.5" stroke-linecap="round"/>
     </g></g>
   </g>
   <!-- the pencil and the hand holding it, in front; slides along the line as he writes and wiggles -->
   <g class="pencil-move"><g class="pencil-wiggle">
     <g transform="rotate(-6 38 150)">
-      <rect x="27" y="36" width="22" height="16" rx="6" fill="#EAA7C7" stroke="#1D1D1B" stroke-width="3.5"/>
-      <rect x="27" y="50" width="22" height="9" fill="#CFC5B3" stroke="#1D1D1B" stroke-width="3.5"/>
-      <rect x="27" y="57" width="22" height="78" fill="#EAC119" stroke="#1D1D1B" stroke-width="3.5"/>
-      <path d="M38 61 V131" stroke="#1D1D1B" stroke-width="2" opacity=".35"/>
-      <path d="M27 135 L49 135 L38 158 Z" fill="#F4D9B0" stroke="#1D1D1B" stroke-width="3.5" stroke-linejoin="round"/>
-      <path d="M34.5 150.5 L41.5 150.5 L38 158 Z" fill="#1D1D1B" stroke="#1D1D1B" stroke-width="2" stroke-linejoin="round"/>
+      <rect x="27" y="36" width="22" height="16" rx="6" fill="#FF9FD2" stroke="#1A1A1A" stroke-width="3.5"/>
+      <rect x="27" y="50" width="22" height="9" fill="#CFCFCF" stroke="#1A1A1A" stroke-width="3.5"/>
+      <rect x="27" y="57" width="22" height="78" fill="#FFC93C" stroke="#1A1A1A" stroke-width="3.5"/>
+      <path d="M38 61 V131" stroke="#1A1A1A" stroke-width="2" opacity=".35"/>
+      <path d="M27 135 L49 135 L38 158 Z" fill="#F4D9B0" stroke="#1A1A1A" stroke-width="3.5" stroke-linejoin="round"/>
+      <path d="M34.5 150.5 L41.5 150.5 L38 158 Z" fill="#1A1A1A" stroke="#1A1A1A" stroke-width="2" stroke-linejoin="round"/>
     </g>
-    <circle cx="45" cy="103" r="7" fill="#F8F5EF" stroke="#1D1D1B" stroke-width="3"/>
+    <circle cx="45" cy="103" r="7" fill="#FFFFFF" stroke="#1A1A1A" stroke-width="3"/>
   </g></g>
 </svg>`;
 
 function emptyState() {
   return `<div class="card empty">${TOCK_WRITE}
-    <h2>No recurring expenses yet</h2>
+    <h2>No bills yet</h2>
     <p>Add the bills and subscriptions that come out of your account on a schedule. RECUR works out every upcoming deduction date for you.</p>
     <div class="acts">${addBtn}<button class="btn" data-act="sample">${ic('sparkle')}Load sample data</button></div></div>`;
 }
 
 // ---------------------------------------------------------------- overview
+// how many characters a value has, for app.css to size it so a big amount still fits
+const fit = v => { const text = String(v).replace(/<[^>]*>/g, ''); return { text, n: text.replace(/&#?\w+;/g, 'x').length }; };
 function stat({ label, value, sub = '', badge = '', icon, cls = '' }) {
+  const { text, n } = fit(value);
   return `<div class="card stat ${cls}">
     <div class="stat-top"><span class="icon-box">${ic(icon)}</span>${badge ? `<span class="badge">${badge}</span>` : ''}</div>
     <div class="stat-label">${label}</div>
-    <div class="stat-value" title="${esc(value)}">${value}${sub ? `<small>${sub}</small>` : ''}</div>
+    <div class="stat-value" style="--n:${n}" title="${text}">${value}${sub ? `<small>${sub}</small>` : ''}</div>
   </div>`;
 }
 
 function viewOverview() {
   const head = pageHead('Overview', `Recurring expense tracker v${esc(Updater.current)}`, state.expenses.length ? exportBtn + addBtn : addBtn);
-  if (!state.expenses.length) return head + emptyState();
+  if (![state.expenses, state.gone, state.spend, state.earn, state.plans, state.cards, balAccts()].some(l => l.length)) return head + emptyState();
 
   const t = today();
   const active = state.expenses.filter(e => e.active && !isEnded(e));
@@ -440,11 +733,12 @@ function viewOverview() {
     ? `<div class="alert-strip">${ic('alert')}<span class="grow">${late.length} payment${late.length > 1 ? 's are' : ' is'} overdue — ${sumText(late)}. Pay ${late.length > 1 ? 'them' : 'it'}, then tap <b>Mark paid</b>.</span></div>` : '')
     + (soon.length
     ? `<div class="alert-strip soft">${ic('clock')}<span class="grow">${soon.length} deduction${soon.length > 1 ? 's' : ''} in the next 3 days — ${sumText(soon)} total. Make sure the money is there.</span>
-       <button class="btn sm" data-act="go" data-view="calendar">View</button></div>` : '');
+       <button class="btn sm" data-act="go" data-view="calendar">View</button></div>` : '')
+    + ccStrip();
 
   const stats = `<div class="grid stats">
     ${stat({ label: 'Monthly cost', value: `${active.some(e => e.varies) ? '~' : ''}${money(monthly)}`, icon: 'dollar', cls: 'yellow', badge: `${active.length} active` })}
-    ${stat({ label: 'Due in 7 days', value: sumText(week), icon: 'clock', badge: `${week.length} payment${week.length === 1 ? '' : 's'}` })}
+    ${stat({ label: 'Due in 7 days', value: sumText(week), icon: 'clock', badge: count(week.length, 'payment') })}
     ${stat({ label: 'Next deduction', value: next ? fmtShort(next.d) : '—', sub: next ? `${esc(next.e.name)} · ${esc(amtText(next.e, next.d))}` : 'Nothing scheduled', icon: 'zap', badge: next ? whenLabel(next.d) : '' })}
     ${stat({ label: 'Left this month', value: sumText(restOfMonth), icon: 'wallet', badge: `${restOfMonth.length} to go` })}
   </div>`;
@@ -464,26 +758,74 @@ function viewOverview() {
   return head + alert + stats + `
   <div class="grid row-2-1">
     <div class="card chart chart-card">
-      <div class="card-head"><div><h3>12-month outlook</h3><div class="sub">Total deductions per month</div></div><span class="pill">${money(monthly * 12, true)} / yr</span></div>
+      <div class="card-head"><div><h3>Money in vs out</h3><div class="sub">Last 6 months and the next 6 · later months show planned bills${state.plans.length ? ' and repeating earnings' : ' only'}</div></div>
+        <div class="chart-legend"><span><i class="sw b"></i>Bills</span><span><i class="sw x"></i>Expenses</span><span><i class="sw e"></i>Earned</span></div></div>
       <div class="chart-box" id="outlookBox"></div>
     </div>
-    <div class="card">
-      <div class="card-head"><div><h3>By category</h3><div class="sub">Monthly equivalent</div></div></div>
-      ${categoryBars(active)}
-    </div>
-  </div>
+    ${categoryCard(active)}
+  </div>` + tallyCard() + `
   <div class="grid row-2-1">
     <div class="card">
-      <div class="card-head"><div><h3>Upcoming deductions</h3><div class="sub">Next 30 days · ${sumText(toPay)} still to pay</div></div>
+      <div class="card-head"><div><h3>Upcoming bills</h3><div class="sub">Next 30 days · ${sumText(toPay)} still to pay</div></div>
         <button class="btn sm" data-act="go" data-view="calendar">${ic('calendar')}Calendar</button></div>
       ${upHtml}
     </div>
     <div class="card bal-card">
-      <div class="card-head"><div><h3>Balance check</h3><div class="sub">Will your balance cover it?</div></div></div>
-      <label class="bal-input"><span>BALANCE</span><input id="balInput" type="number" step="0.01" placeholder="Enter current balance" value="${esc(state.settings.balance)}"></label>
+      <div class="card-head"><div><h3>Balance check</h3><div class="sub">Will your balance cover your bills and cards?</div></div></div>
+      ${balPick()}
       <div id="balOut"></div>
     </div>
   </div>`;
+}
+
+// Monthly tally (Overview): every bill scheduled in the month + everything logged on the
+// Expenses page, for this month and the 5 before it. Months with neither are skipped.
+const TALLY_MONTHS = 6;
+function tallyCard() {
+  const t = today(), thisK = toISO(t).slice(0, 7), rows = [];
+  for (let i = 0; i < TALLY_MONTHS; i++) {
+    const a = new Date(t.getFullYear(), t.getMonth() - i, 1), k = toISO(a).slice(0, 7);
+    const billList = billsInSpan(a, endOfMonth(a));
+    const bills = round2(sumOf(billList)), exp = round2(state.spend.filter(s => s.date.slice(0, 7) === k).reduce((s, x) => s + x.amount, 0));
+    const due = i ? 0 : sumOf(expected(a, endOfMonth(a))); // this month counts what's still coming, like its bills
+    const earned = round2(spendSum(earnInMonth(k)) + due);
+    if (bills || exp || earned) rows.push({ a, k, bills, exp, earned, due, est: anyEstimate(billList), total: round2(bills + exp), left: round2(earned - bills - exp) });
+  }
+  if (!rows.length) return '';
+  // Earned / Left over columns only once there's something on the Earnings page
+  const withEarn = state.earn.length + state.plans.length > 0;
+  const max = Math.max(...rows.map(r => r.total)) || 1;
+  const sum = f => round2(rows.reduce((s, r) => s + r[f], 0));
+  const tilde = r => (r.est ? '~' : '');
+  const leftCell = (v, est) => `<span class="${v < 0 ? 'neg-amt' : 'pos-amt'}">${est}${v < 0 ? '−' : '+'}${esc(money(Math.abs(v)))}</span>`;
+  const body = rows.map(r => `<tr${r.k === thisK ? ' class="is-now"' : ''}>
+      <td><span class="nm">${esc(r.a.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</span>${r.k === thisK ? ' <span class="pill now-pill">This month</span>' : ''}</td>
+      <td class="mono num">${tilde(r)}${esc(money(r.bills))}</td>
+      <td class="mono num">${esc(money(r.exp))}</td>
+      <td class="mono num tot">${tilde(r)}${esc(money(r.total))}</td>
+      ${withEarn ? `<td class="mono num">${esc(money(r.earned))}${r.due ? `<div class="nt">${esc(money(r.due))} still expected</div>` : ''}</td><td class="mono num tot">${leftCell(r.left, tilde(r))}</td>` : ''}
+      <td class="split-cell"><div class="tally-bar" title="Bills ${esc(money(r.bills))} · Expenses ${esc(money(r.exp))}" style="width:${Math.max(2, (r.total / max) * 100)}%">
+        <span class="b" style="flex:${r.bills}"></span><span class="x" style="flex:${r.exp}"></span></div></td></tr>`).join('');
+  const est = rows.some(r => r.est) ? '~' : '', all = sum('total');
+  return `<div class="card tally-card">
+    <div class="card-head"><div><h3>Monthly tally</h3><div class="sub">${withEarn ? 'Earned vs bills + expenses' : 'Bills + expenses'}, last ${TALLY_MONTHS} months${rows.some(r => r.k === thisK) ? ` · this month counts every bill${state.plans.length ? ' and payday' : ''} in it` : ''}</div></div>
+      <div class="head-actions"><button class="btn sm" data-act="go" data-view="spending">${ic('cart')}Expenses</button><button class="btn sm" data-act="go" data-view="earnings">${ic('cash')}Earnings</button></div></div>
+    <div class="table-wrap"><table class="tbl tally-tbl"><thead><tr><th>Month</th>
+      <th class="num"><i class="sw b"></i>Bills</th><th class="num"><i class="sw x"></i>Expenses</th><th class="num">Total out</th>
+      ${withEarn ? '<th class="num">Earned</th><th class="num">Left over</th>' : ''}<th class="split-cell">Split</th></tr></thead>
+      <tbody>${body}</tbody></table></div>
+    <div class="tfoot-sum"><span>Bills <b>${est}${esc(money(sum('bills')))}</b></span><span>Expenses <b>${esc(money(sum('exp')))}</b></span>
+      ${withEarn ? '' : `<span>Average / month <b>${est}${esc(money(all / rows.length))}</b></span>`}<span>Total out <b>${est}${esc(money(all))}</b></span>
+      ${withEarn ? `<span>Earned <b>${esc(money(sum('earned')))}</b></span><span>Left over <b>${leftCell(sum('left'), est)}</b></span>` : ''}</div>
+  </div>`;
+}
+
+// credit card payments due soon or late, as one strip (Overview)
+function ccStrip() {
+  const a = ccAlerts(); if (!a.length) return '';
+  const late = a.some(x => x.s.late), names = a.map(x => esc(x.c.name)).join(', ');
+  return `<div class="alert-strip${late ? '' : ' soft'}">${ic('card')}<span class="grow">${a.length > 1 ? 'Credit card payments' : 'Credit card payment'} ${late ? (a.length > 1 ? 'need paying' : 'is late') : 'due soon'}: ${names}.</span>
+    <button class="btn sm" data-act="go" data-view="cards">View</button></div>`;
 }
 
 // Time tag for a deadline: overdue → "N DAYS LATE" (red); paid → neutral; else IN N DAYS
@@ -502,9 +844,10 @@ function payBtn(e, d, compact = false) {
 }
 
 function upRow({ e, d }) {
+  // the whole row can be clicked; the name is a real button so the keyboard gets there too
   return `<div class="up-row${isPaid(e, d) ? ' is-paid' : ''}" data-act="edit" data-id="${e.id}">
     <div class="date-block"><div class="m">${monShort(d)}</div><div class="d">${d.getDate()}</div></div>
-    <div style="min-width:0"><div class="nm">${esc(e.name)}</div>
+    <div style="min-width:0"><button type="button" class="nm" data-act="edit" data-id="${e.id}" title="Edit ${esc(e.name)}">${esc(e.name)}</button>
       <div class="meta">${catTag(e.category)}${autoTag(e)}${e.account ? `<span class="acct">${esc(e.account)}</span>` : ''}</div></div>
     <div class="amt">${amtHTML(e, d)}</div>
     ${dueTag(e, d)}
@@ -525,82 +868,181 @@ function drawOutlook() {
   outlookObserver?.disconnect();
   const box = $('#outlookBox');
   if (!box) return;
+  const months = outlookMonths();
   let raf = 0, last = '';
   const paint = () => {
     const w = Math.round(box.clientWidth), h = Math.round(box.clientHeight);
     if (!w || !h || `${w}x${h}` === last) return;
     last = `${w}x${h}`;
-    box.innerHTML = outlookSVG(w, h);
+    box.innerHTML = outlookSVG(months, w, h) + '<div class="out-tip" hidden></div>';
   };
   outlookObserver = new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(paint); });
   outlookObserver.observe(box);
   paint();
+  // hover card: one at a time, beside the hovered month (flips left near the right edge)
+  let cur = null;
+  const hide = () => { cur?.classList.remove('on'); cur = null; const tip = box.querySelector('.out-tip'); if (tip) tip.hidden = true; };
+  box.addEventListener('pointerover', ev => {
+    const g = ev.target.closest('.col'), tip = box.querySelector('.out-tip');
+    if (!g || g === cur || !tip) return;
+    cur?.classList.remove('on'); cur = g; g.classList.add('on');
+    tip.innerHTML = outTip(months[+g.dataset.i]);
+    tip.hidden = false;
+    const x0 = +g.dataset.x0, x1 = +g.dataset.x1, tw = tip.offsetWidth;
+    tip.style.left = `${x1 + 8 + tw <= box.clientWidth ? x1 + 8 : Math.max(0, x0 - tw - 8)}px`;
+  });
+  box.addEventListener('pointerleave', hide);
+}
+function outTip(m) {
+  const sw = c => `<i class="sw ${c}"></i>`;
+  const row = (c, label, v) => `<div class="ot-row"><span>${sw(c)}${label}</span><b>${esc(money(v))}</b></div>`;
+  const head = `<div class="ot-head"><span>${monShort(m.a)} ${m.a.getFullYear()}</span>${m.now ? '<span class="ot-tag now">This month</span>' : m.future ? '<span class="ot-tag plan">Planned</span>' : ''}</div>`;
+  if (m.future && !m.exp && !m.earned && !m.due) return `${head}<div class="ot-body">${row('b', 'Bills due', m.bills)}<p class="ot-note">Expenses and earnings show up once you log them.</p></div>`;
+  const left = round2(m.earned + m.due - m.out);
+  return `${head}<div class="ot-body">${row('b', 'Bills', m.bills)}${row('x', 'Expenses', m.exp)}
+    <div class="ot-row ot-total"><span>Total out</span><span>${esc(money(m.out))}</span></div>${m.earned || !m.due ? row('e', 'Earned', m.earned) : ''}${m.due ? row('e ex', m.future ? 'Expected' : 'Still expected', m.due) : ''}</div>
+    <div class="ot-foot${left < 0 ? ' short' : ''}"><span>${left < 0 ? 'Short by' : 'Left over'}</span><span>${left < 0 ? '−' : '+'}${esc(money(Math.abs(left)))}</span></div>`;
 }
 
-function outlookSVG(W, H) {
-  const t = today(), months = [];
-  for (let i = 0; i < 12; i++) {
-    const a = new Date(t.getFullYear(), t.getMonth() + i, 1);
-    months.push({ a, total: sumOf(upcoming(a, endOfMonth(a))) });
+// Money in vs out: per month, a stacked "out" bar (bills + expenses) beside an "earned" bar.
+// The last 6 months up to this one, then the next 6 — those only have what's scheduled, drawn faded.
+const OUT_PAST = 5, OUT_NEXT = 6;
+function outlookMonths() {
+  const t = today(), thisK = toISO(t).slice(0, 7), months = [];
+  for (let i = -OUT_PAST; i <= OUT_NEXT; i++) {
+    const a = new Date(t.getFullYear(), t.getMonth() + i, 1), k = toISO(a).slice(0, 7);
+    const bills = sumOf(billsInSpan(a, endOfMonth(a)));
+    const exp = spendSum(state.spend.filter(s => spendKey(s) === k)), earned = spendSum(earnInMonth(k));
+    months.push({ a, bills, exp, earned, due: i < 0 ? 0 : sumOf(expected(a, endOfMonth(a))), out: round2(bills + exp), now: k === thisK, future: i > 0 });
   }
-  const max = niceMax((Math.max(...months.map(m => m.total)) * 1.1) / 4) * 4;
+  return months;
+}
+function outlookSVG(months, W, H) {
+  const n = months.length;
+  const max = niceMax((Math.max(1, ...months.map(m => Math.max(m.out, m.earned + m.due))) * 1.1) / 4) * 4;
   const ticks = [0, 1, 2, 3, 4].map(k => ({ v: (max * k) / 4, label: money((max * k) / 4, true) }));
   const L = Math.max(...ticks.map(k => k.label.length)) * 7 + 12, R = 4, T = 18, B = 24;
-  const iw = W - L - R, ih = H - T - B, step = iw / 12;
-  const y = v => T + ih - (v / max) * ih;
+  const iw = W - L - R, ih = H - T - B, step = iw / n;
+  const y = v => T + ih - (v / max) * ih, hgt = v => (v / max) * ih;
+  const bw = Math.max(4, Math.min(26, step * 0.32)), gap = Math.min(4, step * 0.06);
   let grid = '';
   for (const k of ticks) {
     const yy = y(k.v).toFixed(1);
     grid += `<line class="gridline" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/><text class="axis" x="${L - 8}" y="${+yy + 4}" text-anchor="end">${esc(k.label)}</text>`;
   }
-  let line = `M${L},${y(months[0].total).toFixed(1)}`;
-  months.forEach((m, i) => {
-    line += ` H${(L + step * (i + 1)).toFixed(1)}`;
-    if (i < 11) line += ` V${y(months[i + 1].total).toFixed(1)}`;
-  });
-  const area = `${line} V${T + ih} H${L} Z`;
+  const bar = (x, v, cls, on = 0) => (v > 0 ? `<rect class="${cls}" x="${x.toFixed(1)}" y="${y(on + v).toFixed(1)}" width="${bw.toFixed(1)}" height="${hgt(v).toFixed(1)}"/>` : '');
   const cols = months.map((m, i) => {
-    const x = L + step * i;
-    return `<g class="col"><rect class="hl" x="${x}" y="${T}" width="${step}" height="${ih}" fill="transparent"/>
-      <text class="bar-val" x="${x + step / 2}" y="${Math.max(T + 10, y(m.total) - 8)}" text-anchor="middle">${esc(money(m.total, true))}</text>
-      <text class="axis" x="${x + step / 2}" y="${H - 5}" text-anchor="middle">${monShort(m.a)}</text>
-      <title>${esc(m.a.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}: ${esc(money(m.total))}</title></g>`;
+    const cx = L + step * i + step / 2, xo = cx - gap / 2 - bw, xe = cx + gap / 2;
+    // out bar: bills at the bottom, expenses stacked on top
+    const outBar = bar(xo, m.bills, 'ob-b') + bar(xo, m.exp, 'ob-x', m.bills);
+    // hovering a column shows outTip() beside it (see drawOutlook)
+    return `<g class="col${m.future ? ' future' : ''}${m.now ? ' now' : ''}" data-i="${i}" data-x0="${(L + step * i).toFixed(1)}" data-x1="${(L + step * (i + 1)).toFixed(1)}">
+      <rect class="hl" x="${L + step * i}" y="${T}" width="${step}" height="${ih}" fill="transparent"/>
+      ${outBar}${bar(xe, m.earned, 'eb')}${bar(xe, m.due, 'eb ex', m.earned)}
+      <text class="axis${m.now ? ' now' : ''}" x="${cx}" y="${H - 5}" text-anchor="middle">${monShort(m.a)}</text></g>`;
   }).join('');
-  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Deductions per month for the next 12 months">
-    ${grid}
-    <path d="${area}" fill="var(--tangerine)"/>
-    <path d="${line}" fill="none" stroke="var(--ink)" stroke-width="3" stroke-linejoin="miter"/>
-    <line x1="${L}" x2="${W - R}" y1="${T + ih}" y2="${T + ih}" stroke="var(--ink)" stroke-width="2.5"/>
+  const nowI = months.findIndex(m => m.now);
+  const split = `<line class="now-line" x1="${(L + step * (nowI + 1)).toFixed(1)}" x2="${(L + step * (nowI + 1)).toFixed(1)}" y1="${T}" y2="${T + ih}"/>`;
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Money out (bills and expenses) beside money earned, per month">
+    ${grid}${split}
     ${cols}
+    <line x1="${L}" x2="${W - R}" y1="${T + ih}" y2="${T + ih}" stroke="var(--ink)" stroke-width="2.5"/>
   </svg>`;
 }
-
+// By category card (Overview): toggles between bills (monthly equivalent) and this month's expenses.
+function categoryCard(active) {
+  const exp = ui.catView === 'expenses';
+  const btn = (v, label, icon, on) => `<button role="tab" aria-selected="${on}" class="${on ? 'on' : ''}" data-act="catview" data-v="${v}">${ic(icon)}${label}</button>`;
+  const monthName = today().toLocaleDateString('en-US', { month: 'long' });
+  return `<div class="card cat-card">
+      <div class="card-head"><div><h3>By category</h3><div class="sub">${exp ? `Expenses logged in ${monthName}` : 'Bills · monthly equivalent'}</div></div></div>
+      <div class="seg cat-seg" role="tablist" aria-label="Category view">${btn('bills', 'Bills', 'tag', !exp)}${btn('expenses', 'Expenses', 'cart', exp)}</div>
+      ${exp ? spendCategoryBars() : categoryBars(active)}
+    </div>`;
+}
+function spendCategoryBars() {
+  const k = toISO(today()).slice(0, 7), by = {};
+  state.spend.filter(s => spendKey(s) === k).forEach(s => { by[s.category] = (by[s.category] || 0) + s.amount; });
+  return catBarRows(by, `<p class="hint">No expenses logged this month yet.</p>
+    <button class="btn sm" data-act="go" data-view="spending">${ic('cart')}Log an expense</button>`);
+}
 function categoryBars(active) {
   const by = {};
   active.forEach(e => { by[e.category] = (by[e.category] || 0) + monthlyEq(e); });
+  return catBarRows(by, '<p class="hint">No active bills.</p>');
+}
+function catBarRows(by, empty) {
   const rows = Object.entries(by).sort((a, b) => b[1] - a[1]);
-  if (!rows.length) return '<p class="hint">No active expenses.</p>';
+  if (!rows.length) return empty;
   const max = rows[0][1];
   return `<div class="cat-bars">${rows.map(([c, v]) => `
     <div class="cat-row"><div class="top"><span>${esc(c)}</span><span>${money(v)}</span></div>
     <div class="cat-track"><div class="cat-fill" style="width:${Math.max(3, (v / max) * 100)}%;background:${catColor(c)}"></div></div></div>`).join('')}</div>`;
 }
 
+// Balance check (Overview): uses the balances from the Accounts page, one account or all of them.
+// With no account balances set up it falls back to a number typed in by hand.
+const balAccts = () => state.lists.accounts.filter(hasBal);
+function balPick() {
+  const list = balAccts();
+  if (!list.length) return `<label class="bal-input"><span>BALANCE</span><input id="balInput" type="number" step="0.01" placeholder="Enter current balance" value="${esc(state.settings.balance)}"></label>`;
+  const cur = list.find(a => a.id === state.settings.balAcct), one = list.length === 1;
+  return `<div class="bal-pick">
+    <select class="select" id="balAcct" aria-label="Account to check">${one ? '' : `<option value="">All accounts</option>`}${list.map(a => `<option value="${a.id}" ${one || a === cur ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
+    <button class="btn sm" data-act="go" data-view="accounts">${ic('wallet')}Accounts</button></div>`;
+}
+// Payments one account has to cover: { account, amt, est, card }. "All" also takes those with no account picked, but not
+// ones on a credit card or another account that has no balance here: that money doesn't come out of these accounts.
+const duesFor = (list, accts, all) => list.filter(x => accts.some(a => a.name === x.account) || (all && !x.account));
+const dueSum = list => round2(list.reduce((s, x) => s + x.amt, 0));
+// Credit card payments from now to `end`: the monthly payment, or everything owed when none is set. They come out of
+// the account the card was last paid from, else the default account (the same guess as the Log payment form).
+function cardDues(end) {
+  const out = [];
+  for (const c of state.cards) {
+    const s = ccStatus(c), account = ccLast(c)?.account || mainAcct()?.name || '';
+    let left = c.balance, d = s.next;
+    const take = want => { const amt = Math.min(left, want || left); out.push({ account, amt, est: !want, card: true }); left = round2(left - amt); };
+    const nextMonth = () => { d = ccDueIn(c, d.getFullYear(), d.getMonth() + 1); };
+    if (s.clear) continue;
+    if (s.late) take(s.left);
+    else if (s.paid) nextMonth();
+    else if (d <= end) { take(s.left); nextMonth(); }
+    for (; d <= end && left > 0; nextMonth()) take(c.minPay);
+  }
+  return out;
+}
 function updateBalance() {
   const out = $('#balOut');
   if (!out) return;
-  const raw = state.settings.balance;
-  if (raw === '' || raw == null || isNaN(+raw)) {
-    out.innerHTML = `<p class="hint">Type your current account balance to see what's left after each upcoming deduction window. It's only stored on this computer.</p>`;
-    return;
+  const list = balAccts(), t = today();
+  const dueBy = end => [...[...overdueAll(), ...unpaid(upcoming(t, end))].map(({ e, d }) => ({ account: e.account, amt: amtFor(e, d), est: isEstimate(e, d) })), ...cardDues(end)];
+  let bal, est = false, pick = null, all = false;
+  if (list.length) {
+    const cur = list.length === 1 ? list[0] : list.find(a => a.id === state.settings.balAcct);
+    all = !cur || list.length === 1; // a single account also covers the bills with none picked
+    pick = cur ? [cur] : list;
+    const books = pick.map(a => ledger(a));
+    bal = round2(books.reduce((s, b) => s + b.bal, 0)); est = books.some(b => b.est);
+  } else {
+    const raw = state.settings.balance;
+    if (raw === '' || raw == null || isNaN(+raw)) {
+      out.innerHTML = `<p class="hint">Type your current account balance to see what's left after each upcoming deduction window. Or <button class="link-btn" data-act="go" data-view="accounts">set up your accounts</button> and RECUR keeps it up to date for you.</p>`;
+      return;
+    }
+    bal = +raw;
   }
-  const bal = +raw, t = today();
   const windows = [['Next 7 days', addDays(t, 6)], ['Next 14 days', addDays(t, 13)], ['Rest of month', endOfMonth(t)], ['Next 30 days', addDays(t, 29)]];
-  out.innerHTML = `<div class="bal-rows">${windows.map(([lbl, end]) => {
-    const bills = [...overdueAll(), ...unpaid(upcoming(t, end))], due = sumOf(bills), after = bal - due, est = anyEstimate(bills) ? '~' : '';
-    return `<div class="bal-row ${after < 0 ? 'neg' : ''}"><div class="lbl">${lbl}</div><div class="after">${est}${money(after)}</div>
-      <div class="out">−${est}${money(due)} going out${est ? ' (incl. estimates)' : ''}</div></div>`;
-  }).join('')}</div>`;
+  const rows = windows.map(([lbl, end]) => {
+    const dues = pick ? duesFor(dueBy(end), pick, all) : dueBy(end), due = dueSum(dues), after = round2(bal - due), q = dues.some(x => x.est) ? '~' : '';
+    const incl = [dues.some(x => x.card) && 'cards', q && 'estimates'].filter(Boolean).join(', ');
+    return `<div class="bal-row ${after < 0 ? 'neg' : ''}"><div class="lbl">${lbl}</div><div class="after">${q || est ? '~' : ''}${money(after)}</div>
+      <div class="out">−${q}${money(due)} going out${incl ? ` (incl. ${incl})` : ''}</div></div>`;
+  }).join('');
+  // enough in total can still leave one account short: say which, and offer to move money
+  const short = list.length > 1 ? list.map(a => ({ a, left: round2(ledger(a).bal - dueSum(duesFor(dueBy(addDays(t, 29)), [a], false))) })).filter(x => x.left < 0 && pick.includes(x.a)) : [];
+  out.innerHTML = `${pick ? `<div class="bal-now"><span class="lbl">Balance now</span><b>${est ? '~' : ''}${esc(money(bal))}</b></div>` : ''}<div class="bal-rows">${rows}</div>
+    ${short.map(({ a, left }) => `<div class="bal-short">${ic('alert')}<span class="grow"><b>${esc(a.name)}</b> is ${esc(money(-left))} short for what's due from it in the next 30 days.</span><button class="btn sm" data-act="mv-add" data-id="${a.id}">Transfer</button></div>`).join('')}`;
 }
 
 // ---------------------------------------------------------------- expenses
@@ -624,19 +1066,19 @@ const PERIODS = {
 const STATUSES = { all: 'All bills', unpaid: 'Unpaid only', paid: 'Paid only', overdue: 'Overdue only' };
 
 function viewExpenses() {
-  const head = pageHead('Expenses', `${state.expenses.length} recurring item${state.expenses.length === 1 ? '' : 's'}`,
+  const head = pageHead('Bills', count(state.expenses.length, 'recurring item'),
     `${exportBtn}${addBtn}`);
   if (!state.expenses.length) return head + emptyState();
 
   const cats = [...new Set(state.expenses.map(e => e.category))].sort();
+  if (!cats.includes(ui.cat)) ui.cat = ''; // renamed or deleted since it was picked
   const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`;
   const months = ui.exView === 'months';
-  const seg = `<div class="seg" role="tablist" aria-label="Expenses view">
-      <button role="tab" aria-selected="${months}" class="${months ? 'on' : ''}" data-act="exview" data-v="months">${ic('calendar')}By month</button>
-      <button role="tab" aria-selected="${!months}" class="${months ? '' : 'on'}" data-act="exview" data-v="list">${ic('list')}All expenses</button>
-    </div>`;
+  const tab = (v, icon, label) => `<button role="tab" aria-selected="${ui.exView === v}" class="${ui.exView === v ? 'on' : ''}" data-act="exview" data-v="${v}">${ic(icon)}${label}</button>`;
+  const seg = `<div class="seg" role="tablist" aria-label="Bills view">${tab('months', 'columns', 'By month')}${tab('calendar', 'calendar', 'Calendar')}${tab('list', 'list', 'All bills')}</div>`;
+  if (ui.exView === 'calendar') return head + seg + billCalendar();
   const toolbar = `<div class="toolbar">
-    <label class="search">${ic('search')}<input id="listSearch" placeholder="FILTER..." value="${esc(ui.q)}" autocomplete="off"></label>
+    <label class="search">${ic('search')}<input id="listSearch" placeholder="Filter..." value="${esc(ui.q)}" autocomplete="off"></label>
     <select class="select" id="fCat">${opt('', 'All categories', ui.cat)}${cats.map(c => opt(c, c, ui.cat)).join('')}</select>
     <select class="select" id="fFreq">${opt('', 'Any frequency', ui.freq)}${Object.entries(FREQS).map(([k, f]) => opt(k, f.label, ui.freq)).join('')}</select>
     ${months
@@ -659,24 +1101,30 @@ function statusTag(e, d, st) {
   return dueTag(e, d);
 }
 
-// One bill as a ticket. The outline and its hard shadow are one svg path: rounded top, a notch on each
-// side at the tear line, a scalloped foot. Every cut-in arc uses sweep 0 so it bulges into the ticket.
-// Sizes are fixed (TK); the sections inside are placed to match (.tk-* in app.css).
+// One bill as a receipt. The paper and the lip under it are one svg path: rounded top, a notch at each end of the
+// tear line and a zigzag foot. TK_HEAD is the part above the tear line, tinted with the category colour. Sizes are fixed (TK);
+// the sections inside are placed to match (.tk-* in app.css).
 const TK = { w: 300, h: 394, tear: 164, tear2: 312 };
-const TK_PATH = (() => {
-  const { w, h, tear } = TK, r = 13, rc = 10, n = 5, s = 13;
-  let p = `M${rc} 0H${w - rc}Q${w} 0 ${w} ${rc}V${tear - r}A${r} ${r} 0 0 0 ${w} ${tear + r}V${h}`;
-  for (let i = n - 1; i >= 0; i--) { const cx = w * (i + .5) / n; p += `H${cx + s}A${s} ${s} 0 0 0 ${cx - s} ${h}`; }
-  return p + `H0V${tear + r}A${r} ${r} 0 0 0 0 ${tear - r}V${rc}Q0 0 ${rc} 0Z`;
+const [TK_PATH, TK_HEAD] = (() => {
+  const { w, h, tear } = TK, r = 20, nr = 9, n = 10, depth = 12, tw = w / n, k = .22;
+  // zigzag foot, right to left, with slightly rounded points
+  const pts = [[w, h - depth]];
+  for (let i = 0; i < n; i++) pts.push([w - tw * (i + .5), h], [w - tw * (i + 1), h - depth]);
+  const mix = (a, b, t) => `${(a[0] + (b[0] - a[0]) * t).toFixed(1)} ${(a[1] + (b[1] - a[1]) * t).toFixed(1)}`;
+  let foot = `V${h - depth}`;
+  for (let i = 1; i < pts.length - 1; i++) foot += `L${mix(pts[i], pts[i - 1], k)}Q${pts[i].join(' ')} ${mix(pts[i], pts[i + 1], k)}`;
+  foot += `L0 ${h - depth}`;
+  const top = `M${r} 0H${w - r}A${r} ${r} 0 0 1 ${w} ${r}V${tear - nr}`, close = `V${r}A${r} ${r} 0 0 1 ${r} 0Z`;
+  return [`${top}A${nr} ${nr} 0 0 0 ${w} ${tear + nr}${foot}V${tear + nr}A${nr} ${nr} 0 0 0 0 ${tear - nr}${close}`,
+    `${top}A${nr} ${nr} 0 0 0 ${w - nr} ${tear}H${nr}A${nr} ${nr} 0 0 0 0 ${tear - nr}${close}`];
 })();
 const TK_SHAPE = `<svg class="tk-shape" viewBox="0 0 ${TK.w} ${TK.h}" width="${TK.w}" height="${TK.h}" aria-hidden="true">
-  <path class="tk-shadow" d="${TK_PATH}" transform="translate(5 5)"/><path class="tk-body" d="${TK_PATH}"/>
-  <line class="tk-perf" x1="22" x2="${TK.w - 22}" y1="${TK.tear}" y2="${TK.tear}"/>
-  <line class="tk-perf soft" x1="2" x2="${TK.w - 2}" y1="${TK.tear2}" y2="${TK.tear2}"/></svg>`;
+  <path class="tk-shadow" d="${TK_PATH}" transform="translate(0 5)"/><path class="tk-body" d="${TK_PATH}"/><path class="tk-tint" d="${TK_HEAD}"/>
+  <line class="tk-perf" x1="18" x2="${TK.w - 16}" y1="${TK.tear}" y2="${TK.tear}"/>
+  <line class="tk-perf soft" x1="22" x2="${TK.w - 20}" y1="${TK.tear2}" y2="${TK.tear2}"/></svg>`;
 function billTicket(e, d, st) {
   const paid = st === 'paid';
-  const note = [FREQS[e.freq].label, e.notes].filter(Boolean).join(' · ');
-  return `<article class="ticket st-${st}">
+  return `<article class="ticket st-${st}" style="--cat:${catColor(e.category)}">
     ${TK_SHAPE}
     <div class="tk-sec tk-head">
       <div class="tk-row">
@@ -684,17 +1132,16 @@ function billTicket(e, d, st) {
         ${statusTag(e, d, st)}
       </div>
       <div class="tk-name" title="${esc(e.name)}">${esc(e.name)}</div>
-      <div class="tk-note" title="${esc(note)}">${esc(note)}</div>
       ${catTag(e.category)}
+      <div class="tk-from"><span class="tk-lbl">Paid from</span><span class="tk-val" title="${esc(e.account || '')}">${esc(e.account || '—')}</span></div>
     </div>
     <div class="tk-sec tk-mid">
-      <div><div class="tk-lbl">Paid from</div><div class="tk-val" title="${esc(e.account || '')}">${esc(e.account || '—')}</div></div>
-      <div class="r"><div class="tk-lbl">Amount</div><div class="tk-amt">${amtHTML(e, d)}</div></div>
-      <div><div class="tk-lbl">Due</div><div class="tk-val">${esc(d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))}</div></div>
+      <div><div class="tk-lbl">Amount</div><div class="tk-amt" style="--n:${amtText(e, d).length}">${amtHTML(e, d)}</div></div>
       <div class="r"><div class="tk-lbl">Repeats</div><div class="tk-val">${esc(FREQS[e.freq].label)}</div></div>
+      <div class="tk-notes"><div class="tk-lbl">Notes</div><div class="tk-txt" title="${esc(e.notes || '')}">${esc(e.notes || '—')}</div></div>
     </div>
     ${paid ? `<div class="tk-stamp" aria-hidden="true">PAID<small>${isMarkedPaid(e, d) ? '' : 'AUTO · '}${esc(monShort(d))} ${d.getDate()}</small></div>` : ''}
-    <div class="tk-sec tk-foot">${e.varies ? setAmtBtn(e, d) : ''}${payBtn(e, d)}${histBtn(e)}<button class="icon-btn sm" title="Edit expense" data-act="edit" data-id="${e.id}">${ic('edit')}</button></div>
+    <div class="tk-sec tk-foot">${e.varies ? setAmtBtn(e, d) : ''}${payBtn(e, d)}${histBtn(e)}<button class="icon-btn sm" title="Edit bill" data-act="edit" data-id="${e.id}">${ic('edit')}</button></div>
   </article>`;
 }
 
@@ -703,8 +1150,6 @@ function monthTables() {
   const lateKeys = new Set(overdueAll().map(x => `${x.e.id}|${toISO(x.d)}`));
   const match = st => ui.status === 'all' || (ui.status === 'paid' ? st === 'paid' : ui.status === 'overdue' ? st === 'overdue' : st !== 'paid');
   const word = { all: '', unpaid: 'unpaid ', paid: 'paid ', overdue: 'overdue ' }[ui.status];
-  const sum = arr => arr.reduce((s, x) => s + amtFor(x.e, x.d), 0);
-  const sumT = arr => `${anyEstimate(arr) ? '~' : ''}${money(sum(arr))}`;
   const all = [];
   const cards = [];
   for (let i = p.from; i <= p.to; i++) {
@@ -716,33 +1161,37 @@ function monthTables() {
     }
     bills.sort((x, y) => x.d - y.d || amtFor(y.e, y.d) - amtFor(x.e, x.d));
     all.push(...bills);
-    const total = sum(bills), paid = sum(bills.filter(x => x.st === 'paid'));
+    const paid = sumOf(bills.filter(x => x.st === 'paid'));
     const rows = bills.map(({ e, d, st }) => billTicket(e, d, st)).join('');
     cards.push(`<section class="card month-card${i === 0 ? ' now' : ''}">
       <div class="month-head">
         <h3>${esc(a.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</h3>
         ${i === 0 ? '<span class="pill now-pill">This month</span>' : ''}
         <span class="grow"></span>
-        <span class="mstat">${bills.length} bill${bills.length === 1 ? '' : 's'}</span>
-        <span class="mstat">Total <b>${sumT(bills)}</b></span>
+        <span class="mstat">Bill${bills.length === 1 ? '' : 's'} <b>${bills.length}</b></span>
+        <span class="mstat">Total <b>${sumText(bills)}</b></span>
         <span class="mstat paid">Paid <b>${money(paid)}</b></span>
-        <span class="mstat left">Left <b>${sumT(bills.filter(x => x.st !== 'paid'))}</b></span>
+        <span class="mstat left">Left <b>${sumText(bills.filter(x => x.st !== 'paid'))}</b></span>
       </div>
       ${bills.length
         ? `<div class="tickets">${rows}</div>`
         : `<p class="month-empty">No ${word}bills this month.</p>`}
     </section>`);
   }
-  const total = sum(all), paid = sum(all.filter(x => x.st === 'paid'));
+  const paid = sumOf(all.filter(x => x.st === 'paid'));
   const first = new Date(t.getFullYear(), t.getMonth() + p.from, 1), last = new Date(t.getFullYear(), t.getMonth() + p.to, 1);
   const span = p.from === p.to ? first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
     : `${first.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })} – ${last.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}`;
-  return `<div class="bill-summary">
+  const cell = v => `<b style="--n:${v.length}">${v}</b>`;
+  // a search finds bills that aren't on screen here (paused, or due in another month): say so
+  const inList = new Set(all.map(x => x.e)), missed = ui.q.trim() ? list.filter(e => !inList.has(e)).length : 0;
+  const more = missed ? `<div class="alert-strip soft">${ic('search')}<span class="grow">${count(missed, 'more matching bill')} not shown: paused, or not due in these months.</span><button class="btn sm" data-act="exview" data-v="list">Show in All bills</button></div>` : '';
+  return `${more}<div class="bill-summary">
       <div><span>Period</span><b>${esc(span)}</b></div>
       <div><span>${esc(STATUSES[ui.status])}</span><b>${all.length}</b></div>
-      <div><span>Total</span><b>${sumT(all)}</b></div>
-      <div class="paid"><span>Paid</span><b>${money(paid)}</b></div>
-      <div class="left"><span>Left to pay</span><b>${sumT(all.filter(x => x.st !== 'paid'))}</b></div>
+      <div><span>Total</span>${cell(sumText(all))}</div>
+      <div class="paid"><span>Paid</span>${cell(money(paid))}</div>
+      <div class="left"><span>Left to pay</span>${cell(sumText(all.filter(x => x.st !== 'paid')))}</div>
     </div>
     <div class="month-list">${cards.join('')}</div>`;
 }
@@ -776,7 +1225,7 @@ function expenseTable() {
         <button class="icon-btn sm" title="${e.active ? 'Pause' : 'Resume'}" data-act="toggle" data-id="${e.id}">${ic(e.active ? 'pause' : 'play')}</button>
         <button class="icon-btn sm" title="Delete" data-act="delete" data-id="${e.id}">${ic('trash')}</button>
       </div></td></tr>`;
-  }).join('') : `<tr><td colspan="7"><p class="hint" style="padding:10px 0">No expenses match these filters.</p></td></tr>`;
+  }).join('') : `<tr><td colspan="7"><p class="hint" style="padding:10px 0">No bills match these filters.</p></td></tr>`;
 
   const monthlyTotal = rows.reduce((s, e) => s + monthlyEq(e), 0);
   return `<div class="card table-wrap">
@@ -786,8 +1235,8 @@ function expenseTable() {
   </div>`;
 }
 
-// ---------------------------------------------------------------- calendar
-function viewCalendar() {
+// ---------------------------------------------------------------- calendar (a tab on the Bills page)
+function billCalendar() {
   const m = ui.calMonth, y = m.getFullYear(), mo = m.getMonth();
   const offset = (new Date(y, mo, 1).getDay() + 6) % 7;
   const cellsN = Math.ceil((offset + daysInMonth(y, mo)) / 7) * 7;
@@ -815,7 +1264,7 @@ function viewCalendar() {
       ${items.map(chip).join('')}
     </div>`);
   }
-  return pageHead('Calendar', 'Every scheduled deduction', addBtn) + `
+  return `
     <div class="cal-head">
       <button class="month-btn" data-act="cal-pick" aria-haspopup="dialog" aria-expanded="false" title="Choose month and year">
         <span>${m.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>${ic('down')}</button>
@@ -830,7 +1279,7 @@ function viewCalendar() {
 
 // Calendar chip → small menu: mark paid / unpaid, or edit the expense
 function chipMenu(el) {
-  const e = state.expenses.find(x => x.id === el.dataset.id);
+  const e = billById(el.dataset.id);
   if (!e) return;
   const iso = el.dataset.date, d = fromISO(iso), marked = isMarkedPaid(e, d), autoPaid = !marked && isPaid(e, d);
   Controls.menu(el, [
@@ -839,7 +1288,7 @@ function chipMenu(el) {
       : { label: marked ? `Mark ${fmtShort(d)} as unpaid` : `Mark ${fmtShort(d)} as paid`, icon: ic(marked ? 'x' : 'check'), run: () => payOrAsk(e.id, iso) },
     ...(e.varies ? [{ label: isEstimate(e, d) ? `Set the real amount (now ~${money(amtFor(e, d))})` : `Change amount (${money(amtFor(e, d))})`, icon: ic('dollar'), run: () => openAmount(e, iso, 'set') }] : []),
     { label: 'View history', icon: ic('history'), run: () => openHistory(e.id) },
-    { label: 'Edit expense', icon: ic('edit'), run: () => openForm(e.id) },
+    { label: 'Edit bill', icon: ic('edit'), run: () => openForm(e.id) },
   ]);
 }
 
@@ -857,12 +1306,12 @@ function openHistory(id) {
   $('#histBody').scrollTop = 0;
 }
 function historyDates(e) {
-  const t = today(), past = occurrencesBetween({ ...e, active: true }, fromISO(e.start), addDays(t, -1));
+  const t = today(), past = occurrencesBetween({ ...e, active: true }, firstDay(e), addDays(t, -1));
   const next = e.active ? nextDue(e, t) : null;
   return { past, next };
 }
 function drawHistory() {
-  const e = histCtx && state.expenses.find(x => x.id === histCtx.id);
+  const e = histCtx && billById(histCtx.id);
   if (!e) { histModal.close(); return false; }
   const t = today(), created = e.created ? fromISO(e.created) : t;
   const { past, next } = historyDates(e);
@@ -882,7 +1331,7 @@ function drawHistory() {
   const summary = `<div class="hist-stats">
     ${stat('Paid', `${paidList.length}<small> of ${tracked.length}</small>`, tracked.length ? `${Math.round(paidList.length / tracked.length * 100)}% of deadlines` : 'nothing due yet')}
     ${stat('Total paid', esc(est + money(totalPaid)), est ? 'some are estimates' : 'all time')}
-    ${stat(e.varies ? 'Average bill' : 'Amount', avg === null ? '—' : esc(money(e.varies ? avg : e.amount)), e.varies ? `${realAmts.length} real amount${realAmts.length === 1 ? '' : 's'}` : (e.amountLog?.length ? `changed ${e.amountLog.length}×` : 'never changed'))}
+    ${stat(e.varies ? 'Average bill' : 'Amount', avg === null ? '—' : esc(money(e.varies ? avg : e.amount)), e.varies ? count(realAmts.length, 'real amount') : (e.amountLog?.length ? `changed ${e.amountLog.length}×` : 'never changed'))}
     ${stat(lo !== null && hi === lo ? 'Every time' : 'Lowest – highest', lo === null ? '—' : hi === lo ? esc(money(lo)) : `${esc(moneyShort(lo))}<small> – </small>${esc(moneyShort(hi))}`, lo !== null && hi > lo ? `${esc(money(hi - lo))} apart` : '')}
   </div>`;
 
@@ -911,7 +1360,7 @@ function drawHistory() {
       if (diff) change = `<span class="delta ${diff > 0 ? 'up' : 'down'}" title="Compared with ${esc(fmtShort(prev))}">${diff > 0 ? '▲' : '▼'} ${esc(money(Math.abs(diff)))}</span>`;
     }
     let status, when = '';
-    if (marked) { status = '<span class="when paid-tag">PAID</span>'; const on = fromISO(paidMap(e)[iso]); when = `on ${esc(fmtLong(on))}${diffDays(d, on) > 0 ? ` <span class="late-by">${diffDays(d, on)} day${diffDays(d, on) === 1 ? '' : 's'} late</span>` : ''}`; }
+    if (marked) { status = '<span class="when paid-tag">PAID</span>'; const on = fromISO(paidMap(e)[iso]); when = `on ${esc(fmtLong(on))}${diffDays(d, on) > 0 ? ` <span class="late-by">${count(diffDays(d, on), 'day')} late</span>` : ''}`; }
     else if (paid) { status = '<span class="when paid-tag">AUTO-PAID</span>'; when = 'on the due date'; }
     else if (future) { status = dueTag(e, d); when = 'next deadline'; }
     else if (late.has(iso)) { status = dueTag(e, d); when = 'not marked paid'; }
@@ -937,35 +1386,38 @@ $('#histEdit').addEventListener('click', () => { if (histCtx) openForm(histCtx.i
 
 // ---------------------------------------------------------------- lists (categories / accounts)
 const LIST_KIND = {
-  cat: { key: 'categories', field: 'category', one: 'category', title: 'Categories', sub: 'Group your expenses — each gets a colour' },
+  cat: { key: 'categories', field: 'category', one: 'category', title: 'Categories', sub: 'Group your bills — each gets a colour' },
   acct: { key: 'accounts', field: 'account', one: 'account', title: 'Paid from', sub: 'Accounts or cards money comes out of' },
 };
-const usageOf = (kind, name) => state.expenses.filter(e => e[LIST_KIND[kind].field] === name).length;
+// <option>s for a Paid from / Paid into menu: accounts (the ones with a balance first), then credit cards
+function acctOptions(sel = '', cards = true) {
+  const opt = n => `<option value="${esc(n)}" ${n === sel ? 'selected' : ''}>${esc(n)}</option>`;
+  const own = [...balAccts(), ...state.lists.accounts.filter(a => !hasBal(a))].map(a => a.name), cc = cards ? state.cards.map(c => c.name) : [];
+  if (sel && !own.includes(sel) && !cc.includes(sel)) own.push(sel);
+  return '<option value="">— None —</option>' + (own.length && cc.length
+    ? `<optgroup label="Accounts">${own.map(opt).join('')}</optgroup><optgroup label="Credit cards">${cc.map(opt).join('')}</optgroup>` : [...own, ...cc].map(opt).join(''));
+}
+const usageOf = (kind, name) => [...state.expenses, ...state.spend, ...state.earn, ...state.plans, ...state.cards.flatMap(c => c.payments)].filter(e => e[LIST_KIND[kind].field] === name).length;
 
+// one row of a managed list (the Categories page, and accounts without a balance on the Accounts page)
+function listRow(kind, it, i, n, extra = '') {
+  const uses = usageOf(kind, it.name), only = kind === 'cat' && n === 1;
+  return `<div class="li-row">
+    ${kind === 'cat' ? `<span class="swatch" style="background:${it.color}"></span>` : `<span class="swatch acct">${ic('wallet')}</span>`}
+    <button class="li-name" data-act="${kind === 'cat' ? 'li-edit' : 'ac-edit'}" data-kind="${kind}" data-id="${it.id}" title="Edit">${esc(it.name)}</button>
+    <span class="li-count${uses ? '' : ' zero'}" title="Bills, expenses and earnings">${count(uses, 'use')}</span>
+    <div class="row-actions">${extra}
+      <button class="icon-btn sm" title="Move up" data-act="li-move" data-dir="-1" data-kind="${kind}" data-id="${it.id}" ${i === 0 ? 'disabled' : ''}>${ic('up')}</button>
+      <button class="icon-btn sm" title="Move down" data-act="li-move" data-dir="1" data-kind="${kind}" data-id="${it.id}" ${i === n - 1 ? 'disabled' : ''}>${ic('down')}</button>
+      <button class="icon-btn sm" title="Edit" data-act="${kind === 'cat' ? 'li-edit' : 'ac-edit'}" data-kind="${kind}" data-id="${it.id}">${ic('edit')}</button>
+      <button class="icon-btn sm" title="${only ? 'You need at least one category' : 'Delete'}" data-act="li-del" data-kind="${kind}" data-id="${it.id}" ${only ? 'disabled' : ''}>${ic('trash')}</button>
+    </div></div>`;
+}
 function viewLists() {
-  const card = kind => {
-    const k = LIST_KIND[kind], items = state.lists[k.key];
-    const rows = items.map((it, i) => {
-      const n = usageOf(kind, it.name);
-      return `<div class="li-row">
-        ${kind === 'cat' ? `<span class="swatch" style="background:${it.color}"></span>` : `<span class="swatch acct">${ic('wallet')}</span>`}
-        <button class="li-name" data-act="li-edit" data-kind="${kind}" data-id="${it.id}" title="Edit">${esc(it.name)}</button>
-        <span class="li-count${n ? '' : ' zero'}">${n} expense${n === 1 ? '' : 's'}</span>
-        <div class="row-actions">
-          <button class="icon-btn sm" title="Move up" data-act="li-move" data-dir="-1" data-kind="${kind}" data-id="${it.id}" ${i === 0 ? 'disabled' : ''}>${ic('up')}</button>
-          <button class="icon-btn sm" title="Move down" data-act="li-move" data-dir="1" data-kind="${kind}" data-id="${it.id}" ${i === items.length - 1 ? 'disabled' : ''}>${ic('down')}</button>
-          <button class="icon-btn sm" title="Edit" data-act="li-edit" data-kind="${kind}" data-id="${it.id}">${ic('edit')}</button>
-          <button class="icon-btn sm" title="${kind === 'cat' && items.length === 1 ? 'You need at least one category' : 'Delete'}" data-act="li-del" data-kind="${kind}" data-id="${it.id}" ${kind === 'cat' && items.length === 1 ? 'disabled' : ''}>${ic('trash')}</button>
-        </div></div>`;
-    }).join('');
-    return `<div class="card">
-      <div class="card-head"><div><h3>${k.title}</h3><div class="sub">${k.sub}</div></div>
-        <button class="btn sm dark" data-act="li-add" data-kind="${kind}">${ic('plus')}Add</button></div>
-      ${rows ? `<div class="li-list">${rows}</div>` : `<p class="hint">Nothing here yet. Add the accounts or cards you pay from — e.g. "Checking" or "Visa ••4021".</p>`}
-    </div>`;
-  };
-  return pageHead('Lists', 'Your categories & payment accounts') + `<div class="set-grid">${card('cat')}${card('acct')}</div>
-    <p class="hint" style="margin-top:24px">These are the choices in the expense form's Category and Paid from dropdowns. Renaming one updates every expense that uses it.</p>`;
+  const cats = state.lists.categories;
+  return pageHead('Categories', 'How your bills and expenses are grouped', `<button class="btn dark" data-act="li-add" data-kind="cat">${ic('plus')}Add category</button>`) + `
+    <div class="card cat-list"><div class="li-list">${cats.map((c, i) => listRow('cat', c, i, cats.length)).join('')}</div></div>
+    <p class="hint" style="margin-top:24px">These are the choices in the Category menus. Renaming one updates every bill and expense that uses it.</p>`;
 }
 
 // add / edit / delete dialog
@@ -989,11 +1441,13 @@ function openItem(kind, mode, item = null, onDone = null) {
   $('#swatches').innerHTML = PALETTE.map(c => `<button type="button" class="sw${c === itemCtx.color ? ' on' : ''}" data-color="${c}" style="background:${c}" aria-label="Colour ${c}" aria-pressed="${c === itemCtx.color}"></button>`).join('');
   if (del) {
     $('#itemDelMsg').innerHTML = used
-      ? `<b>${esc(item.name)}</b> is used by ${used} expense${used === 1 ? '' : 's'}. Choose where to move ${used === 1 ? 'it' : 'them'}, then delete.`
-      : `Delete <b>${esc(item.name)}</b>? No expenses use it.`;
-    const others = state.lists[k.key].filter(x => x.id !== item.id).map(x => `<option value="${esc(x.name)}">${esc(x.name)}</option>`).join('');
-    itemForm.elements.move.innerHTML = (kind === 'acct' ? '<option value="">— None —</option>' : '') + others;
-    $('#itemMoveLabel').textContent = `Move ${used === 1 ? 'its expense' : `its ${used} expenses`} to`;
+      ? `<b>${esc(item.name)}</b> is used by ${count(used, 'bill')} or expense${used === 1 ? '' : 's'}. Choose where to move ${used === 1 ? 'it' : 'them'}, then delete.`
+      : `Delete <b>${esc(item.name)}</b>? Nothing uses it.`;
+    if (kind === 'acct' && hasBal(item)) $('#itemDelMsg').innerHTML += ' <b>Its balance and update history are deleted too.</b> If you move its entries to another account with a balance, they count there.';
+    const mv = itemForm.elements.move;
+    if (kind === 'acct') { mv.innerHTML = acctOptions(''); [...mv.options].find(o => o.value === item.name)?.remove(); }
+    else mv.innerHTML = state.lists.categories.filter(x => x.id !== item.id).map(x => `<option value="${esc(x.name)}">${esc(x.name)}</option>`).join('');
+    $('#itemMoveLabel').textContent = `Move ${used === 1 ? 'what uses it' : `all ${used} that use it`} to`;
   }
   Controls.refresh(itemForm);
   itemModal.showModal();
@@ -1008,11 +1462,14 @@ $('#swatches').addEventListener('click', ev => {
 
 itemForm.addEventListener('submit', ev => {
   ev.preventDefault();
-  const { kind, mode, item, onDone } = itemCtx, k = LIST_KIND[kind], list = state.lists[k.key];
-  const err = m => { const p = $('#itemError'); p.textContent = m; p.hidden = false; };
+  const { kind, mode, onDone } = itemCtx, k = LIST_KIND[kind], list = state.lists[k.key];
+  const item = itemCtx.item && list.find(x => x.id === itemCtx.item.id);
+  if (mode !== 'add' && !item) return itemModal.close(); // deleted in another window
+  const err = errorIn('#itemError');
   if (mode === 'delete') {
     const to = itemForm.elements.move.value;
-    state.expenses.forEach(e => { if (e[k.field] === item.name) e[k.field] = to; });
+    nameUsers().forEach(e => { if (e[k.field] === item.name) e[k.field] = to; });
+    if (kind === 'acct') renameMoves(item.name, to);
     state.lists[k.key] = list.filter(x => x.id !== item.id);
     save(); itemModal.close(); render();
     return toast(`Deleted ${item.name}`);
@@ -1020,9 +1477,12 @@ itemForm.addEventListener('submit', ev => {
   const name = itemForm.elements.name.value.trim();
   if (!name) return err('Give it a name.');
   if (list.some(x => x.id !== item?.id && x.name.toLowerCase() === name.toLowerCase())) return err(`There's already a ${k.one} called "${name}".`);
+  if (kind === 'acct' && isCardName(name)) return err('That is one of your credit cards. It is already in the Paid from menu.');
   if (mode === 'edit') {
     const old = item.name;
-    if (old !== name) state.expenses.forEach(e => { if (e[k.field] === old) e[k.field] = name; });
+    if (old !== name) nameUsers().forEach(e => { if (e[k.field] === old) e[k.field] = name; });
+    if (old !== name && kind === 'acct') renameMoves(old, name);
+    if (kind === 'cat') { if (ui.cat === old) ui.cat = name; if (spendUi.cat === old) spendUi.cat = name; } // the filter follows the new name
     Object.assign(item, { name }, kind === 'cat' ? { color: itemCtx.color } : {});
   } else {
     list.push(kind === 'cat' ? { id: uid(), name, color: itemCtx.color } : { id: uid(), name });
@@ -1034,11 +1494,1071 @@ itemForm.addEventListener('submit', ev => {
 });
 
 function moveItem(kind, id, dir) {
-  const list = state.lists[LIST_KIND[kind].key], i = list.findIndex(x => x.id === id), j = i + dir;
+  const list = state.lists[LIST_KIND[kind].key], i = list.findIndex(x => x.id === id);
+  let j = i + dir; // accounts with and without a balance are shown apart, so step over the other kind
+  while (kind === 'acct' && list[i] && list[j] && hasBal(list[j]) !== hasBal(list[i])) j += dir;
   if (i < 0 || j < 0 || j >= list.length) return;
   [list[i], list[j]] = [list[j], list[i]];
   save(); render();
   $(`[data-act=li-move][data-id="${id}"][data-dir="${dir}"]`)?.focus();
+}
+
+// ---------------------------------------------------------------- spending
+// One-off purchases, logged from a quick-add bar and shown as one table per month (newest first).
+// They use the same Category and Paid-from lists as expenses, but never touch bills, totals or the calendar.
+const spendKey = s => s.date.slice(0, 7); // YYYY-MM
+const spendSum = list => round2(list.reduce((s, x) => s + x.amount, 0));
+const SPEND_SHOWN = 6; // months shown before "Show older"
+const spendUi = { cat: '', acct: '', date: '', all: false };
+
+// ---- parts the Expenses and Earnings pages share
+const monthKey = d => toISO(d).slice(0, 7);
+const newestFirst = (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+function vsLastMonth(thisT, lastT) {
+  if (!lastT && !thisT) return '';
+  const diff = round2(thisT - lastT);
+  return `${diff > 0 ? '▲' : diff < 0 ? '▼' : ''} ${esc(money(Math.abs(diff)))} ${diff > 0 ? 'more' : diff < 0 ? 'less' : 'same'} this month`;
+}
+// the four biggest groups of a month, as coloured tags
+function topPills(rows, groupOf, colorOf) {
+  const by = {};
+  rows.forEach(x => { by[groupOf(x)] = (by[groupOf(x)] || 0) + x.amount; });
+  return Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 4)
+    .map(([c, v]) => `<span class="cat-tag spend-cat" style="--cat:${colorOf(c)}" title="${esc(c)}: ${esc(money(v))}">${esc(c)} <b>${esc(moneyShort(v))}</b></span>`).join('');
+}
+const olderBtn = (n, act) => (n > 0 ? `<div style="text-align:center"><button class="btn sm" data-act="${act}">Show ${count(n, 'older month')}</button></div>` : '');
+function viewSpending() {
+  const cats = state.lists.categories;
+  if (!cats.some(c => c.name === spendUi.cat)) spendUi.cat = (cats.find(c => c.name === 'Other') || cats[0]).name;
+  if (spendUi.acct && ![...state.lists.accounts, ...state.cards].some(a => a.name === spendUi.acct)) spendUi.acct = '';
+  const t = today(), tISO = toISO(t);
+  const bar = `<form class="card spend-add" id="spendAdd" novalidate>
+    <div class="field sa-date"><label for="sa-date">Date</label><input id="sa-date" name="date" type="hidden" data-datepicker value="${esc(spendUi.date || tISO)}"></div>
+    <div class="field sa-item"><label for="sa-item">What did you buy?</label><input id="sa-item" name="item" maxlength="60" autocomplete="off" placeholder="e.g. Groceries, Coffee, Shoes"></div>
+    <div class="field sa-amt"><label for="sa-amt">Amount</label><input id="sa-amt" name="amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00"></div>
+    <div class="field sa-cat"><label for="sa-cat">Category</label><select id="sa-cat" name="category">${cats.map(c => `<option ${c.name === spendUi.cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+    <div class="field sa-acct"><label for="sa-acct">Paid from <em>optional</em></label><select id="sa-acct" name="account">${acctOptions(spendUi.acct)}</select></div>
+    <button type="submit" class="btn dark sa-go">${ic('plus')}Log it</button>
+    <p class="form-error" id="spendAddErr" hidden></p>
+  </form>`;
+  const head = pageHead('Expenses', 'Things you bought, month by month');
+  const all = state.spend;
+  if (!all.length) return head + bar + `<div class="card empty"><div class="big">${ic('cart')}</div>
+    <h2>Nothing logged yet</h2><p>Type what you bought and how much, then press Enter. Each month gets its own table with a total.</p></div>`;
+
+  // ---- this month vs last month
+  const thisK = monthKey(t), lastK = monthKey(new Date(t.getFullYear(), t.getMonth() - 1, 1));
+  const thisM = all.filter(s => spendKey(s) === thisK), lastM = all.filter(s => spendKey(s) === lastK);
+  const thisT = spendSum(thisM), lastT = spendSum(lastM);
+  const byCat = {}; thisM.forEach(s => { byCat[s.category] = (byCat[s.category] || 0) + s.amount; });
+  const top = Object.entries(byCat).sort((a, b) => b[1] - a[1])[0];
+  const stats = `<div class="grid stats">
+    ${stat({ label: 'Spent this month', value: esc(money(thisT)), icon: 'cart', cls: 'yellow', badge: count(thisM.length, 'item') })}
+    ${stat({ label: 'Last month', value: esc(money(lastT)), sub: vsLastMonth(thisT, lastT), icon: 'calendar', badge: count(lastM.length, 'item') })}
+    ${stat({ label: 'Per day this month', value: esc(money(thisT / t.getDate())), sub: `over ${count(t.getDate(), 'day')}`, icon: 'trend' })}
+    ${stat({ label: 'Top category', value: top ? esc(top[0]) : '—', sub: top ? `${esc(money(top[1]))} this month` : 'Nothing this month', icon: 'tag' })}
+  </div>`;
+
+  // ---- one table per month, newest first
+  const months = [...new Set(all.map(spendKey))].sort().reverse();
+  const shown = spendUi.all ? months : months.slice(0, SPEND_SHOWN);
+  const tables = shown.map(k => {
+    // newest first; .reverse() first so items on the same day show the last one logged on top
+    const rows = all.filter(s => spendKey(s) === k).reverse().sort(newestFirst);
+    const total = spendSum(rows), [y, m] = k.split('-').map(Number), first = new Date(y, m - 1, 1);
+    const catPills = topPills(rows, s => s.category, catColor);
+    return `<section class="card month-card spend-month${k === thisK ? ' now' : ''}">
+      <div class="month-head">
+        <h3>${esc(first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</h3>
+        ${k === thisK ? '<span class="pill now-pill">This month</span>' : ''}
+        <span class="grow"></span>
+        <span class="mstat">Items <b>${rows.length}</b></span>
+        <span class="mstat paid">Total <b>${esc(money(total))}</b></span>
+      </div>
+      <div class="spend-cats">${catPills}</div>
+      <div class="table-wrap"><table class="tbl spend-tbl"><thead><tr><th>Date</th><th>Item</th><th>Category</th><th>Paid from</th><th style="text-align:right">Amount</th><th style="text-align:right">Actions</th></tr></thead>
+      <tbody>${rows.map(s => `<tr${s.date === tISO ? ' class="is-today"' : ''}>
+        <td class="mono">${esc(fromISO(s.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))}</td>
+        <td><div class="nm">${esc(s.item)}</div>${s.note ? `<div class="nt" title="${esc(s.note)}">${esc(s.note)}</div>` : ''}</td>
+        <td>${catTag(s.category)}</td>
+        <td class="acct-cell">${s.account ? esc(s.account) : '<span class="muted">—</span>'}</td>
+        <td class="mono" style="text-align:right">${esc(money(s.amount))}</td>
+        <td><div class="row-actions">
+          <button class="icon-btn sm" title="Edit" data-act="sp-edit" data-id="${s.id}">${ic('edit')}</button>
+          <button class="icon-btn sm" title="Delete" data-act="sp-del" data-id="${s.id}">${ic('trash')}</button></div></td></tr>`).join('')}</tbody></table></div>
+      <div class="tfoot-sum"><span>${count(rows.length, 'item')}</span><span>Average <b>${esc(money(total / rows.length))}</b></span><span>Total <b>${esc(money(total))}</b></span></div>
+    </section>`;
+  }).join('');
+  const more = olderBtn(months.length - shown.length, 'sp-all');
+  return head + bar + stats + `<div class="month-list">${tables}${more}</div>`;
+}
+
+function addSpend(ev) {
+  ev.preventDefault();
+  const f = ev.target.elements, err = errorIn('#spendAddErr');
+  const item = f.namedItem('item').value.trim(), amount = readAmt(f.amount), date = f.date.value;
+  if (!item) { err('Type what you bought.'); return f.namedItem('item').focus(); }
+  if (!(amount > 0)) { err('Enter how much it cost.'); return f.amount.focus(); }
+  if (!isISO(date)) return err('Pick the date.');
+  const s = { id: uid(), date, item, amount: round2(amount), category: f.category.value, account: f.account.value, note: '' };
+  state.spend.push(s);
+  Object.assign(spendUi, { cat: s.category, acct: s.account, date: date === toISO(today()) ? '' : date }); // keep the picks for the next one
+  f.namedItem('item').value = f.amount.value = '';
+  save(); render();
+  $('#sa-item')?.focus();
+  toast(`Logged ${item} · ${money(s.amount)}`, false, () => { state.spend = state.spend.filter(x => x !== s); save(); render(); });
+}
+function deleteSpend(id) {
+  const i = state.spend.findIndex(x => x.id === id); if (i < 0) return;
+  const [s] = state.spend.splice(i, 1);
+  save(); render();
+  toast(`Deleted ${s.item}`, false, () => { state.spend.splice(i, 0, s); save(); render(); });
+}
+
+// ---- edit one purchase
+const spendModal = $('#spendModal'), spendForm = $('#spendForm');
+let spendEditing = null;
+function openSpend(id) {
+  const s = state.spend.find(x => x.id === id); if (!s) return;
+  spendEditing = id;
+  const f = spendForm.elements, cats = state.lists.categories.map(c => c.name);
+  if (!cats.includes(s.category)) cats.push(s.category);
+  f.category.innerHTML = cats.map(c => `<option ${c === s.category ? 'selected' : ''}>${esc(c)}</option>`).join('');
+  f.account.innerHTML = acctOptions(s.account);
+  f.namedItem('item').value = s.item; f.amount.value = s.amount; f.date.value = s.date; f.note.value = s.note;
+  $('#spendError').hidden = true;
+  Controls.refresh(spendForm);
+  spendModal.showModal();
+  f.namedItem('item').focus();
+}
+spendForm.addEventListener('submit', ev => {
+  ev.preventDefault();
+  const s = state.spend.find(x => x.id === spendEditing), f = spendForm.elements;
+  const err = errorIn('#spendError');
+  if (!s) return spendModal.close();
+  const item = f.namedItem('item').value.trim(), amount = readAmt(f.amount);
+  if (!item) return err('Type what you bought.');
+  if (!(amount > 0)) return err('Enter how much it cost.');
+  if (!f.date.value) return err('Pick the date.');
+  Object.assign(s, { item, amount: round2(amount), date: f.date.value, category: f.category.value, account: f.account.value, note: f.note.value.trim() });
+  save(); spendModal.close(); render(); toast('Saved');
+});
+$('#spendDel').addEventListener('click', () => { const id = spendEditing; spendModal.close(); deleteSpend(id); });
+
+// ---------------------------------------------------------------- earnings
+// Money coming in { id, date, source, amount, type, account, note }, one table per month like Expenses.
+// `type` is one of EARN_TYPES; `source` is free text (suggested from earlier entries); `account` = paid into.
+const EARN_TYPES = { Salary: '#2DD27A', Freelance: '#A47BFF', 'Side job': '#FF7AC0', Bonus: '#FFC93C', Interest: '#5BA8FF', Refund: '#CFCFCF', Gift: '#FF7A5C', Other: '#B5B5B5' };
+const earnColor = t => EARN_TYPES[t] || EARN_TYPES.Other;
+const earnTag = t => `<span class="cat-tag" style="--cat:${earnColor(t)}">${esc(t)}</span>`;
+const EARN_SHOWN = 6;
+const earnUi = { type: 'Salary', acct: null, date: '', all: false };
+const earnInMonth = k => state.earn.filter(x => x.date.slice(0, 7) === k);
+const earnSources = () => [...new Set([...state.earn].reverse().map(x => x.source))].slice(0, 30);
+
+function viewEarnings() {
+  const accts = state.lists.accounts;
+  if (!EARN_TYPES[earnUi.type]) earnUi.type = 'Salary';
+  if (earnUi.acct && !accts.some(a => a.name === earnUi.acct)) earnUi.acct = null;
+  const pick = earnUi.acct ?? mainAcct()?.name ?? ''; // null = nothing picked yet, so use the default account
+  const t = today(), tISO = toISO(t);
+  const bar = `<form class="card spend-add" id="earnAdd" novalidate>
+    <div class="field"><label for="ea-date">Date</label><input id="ea-date" name="date" type="hidden" data-datepicker value="${esc(earnUi.date || tISO)}"></div>
+    <div class="field"><label for="ea-src">Where from?</label><input id="ea-src" name="source" maxlength="60" autocomplete="off" list="ea-srcs" placeholder="e.g. Paycheck, Client project"><datalist id="ea-srcs">${earnSources().map(s => `<option value="${esc(s)}">`).join('')}</datalist></div>
+    <div class="field"><label for="ea-amt">Amount</label><input id="ea-amt" name="amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00"></div>
+    <div class="field"><label for="ea-type">Type</label><select id="ea-type" name="type">${Object.keys(EARN_TYPES).map(k => `<option ${k === earnUi.type ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></div>
+    <div class="field"><label for="ea-acct">Paid into <em>optional</em></label><select id="ea-acct" name="account">${acctOptions(pick, false)}</select></div>
+    <button type="submit" class="btn dark sa-go">${ic('plus')}Add it</button>
+    <p class="form-error" id="earnAddErr" hidden></p>
+  </form>`;
+  const head = pageHead('Earnings', 'Money you earned, month by month', `<button class="btn dark" data-act="pl-add">${ic('repeat')}Add repeating earning</button>`);
+  const all = state.earn, plans = planCard();
+  if (!all.length && !plans) return head + bar + `<div class="card empty"><div class="big">${ic('cash')}</div>
+    <h2>No earnings yet</h2><p>Type where the money came from and how much, then press Enter. Each month gets its own table with a total. For a salary or anything else that repeats, use <b>Add repeating earning</b>.</p></div>`;
+
+  // ---- this month vs last month, and what's left after bills and expenses
+  const thisK = monthKey(t), lastK = monthKey(new Date(t.getFullYear(), t.getMonth() - 1, 1));
+  const thisM = earnInMonth(thisK), lastM = earnInMonth(lastK);
+  const thisT = spendSum(thisM), lastT = spendSum(lastM);
+  const first = new Date(t.getFullYear(), t.getMonth(), 1), billList = billsInSpan(first, endOfMonth(t));
+  const out = round2(sumOf(billList) + spendSum(state.spend.filter(s => spendKey(s) === thisK))), due = sumOf(expected(first, endOfMonth(t))), left = round2(thisT + due - out);
+  const est = anyEstimate(billList) ? '~' : '';
+  const stats = `<div class="grid stats">
+    ${stat({ label: 'Earned this month', value: esc(money(thisT)), sub: due ? `${esc(money(due))} still expected` : '', icon: 'cash', cls: 'yellow', badge: `${thisM.length} entr${thisM.length === 1 ? 'y' : 'ies'}` })}
+    ${stat({ label: 'Last month', value: esc(money(lastT)), sub: vsLastMonth(thisT, lastT), icon: 'calendar', badge: `${lastM.length} entr${lastM.length === 1 ? 'y' : 'ies'}` })}
+    ${stat({ label: 'Going out this month', value: `${est}${esc(money(out))}`, sub: 'Bills + expenses', icon: 'cart' })}
+    ${stat({ label: 'Left over this month', value: `<span class="${left < 0 ? 'neg-amt' : ''}">${est}${esc(money(left))}</span>`, sub: due ? "Counts what's still expected" : left < 0 ? 'More out than in so far' : 'Earned minus going out', icon: 'wallet' })}
+  </div>`;
+
+  // ---- one table per month, newest first
+  const months = [...new Set(all.map(spendKey))].sort().reverse();
+  const shown = earnUi.all ? months : months.slice(0, EARN_SHOWN);
+  const tables = shown.map(k => {
+    const rows = earnInMonth(k).reverse().sort(newestFirst);
+    const total = spendSum(rows), [y, m] = k.split('-').map(Number), mFirst = new Date(y, m - 1, 1);
+    const pills = topPills(rows, x => x.type, earnColor);
+    return `<section class="card month-card spend-month${k === thisK ? ' now' : ''}">
+      <div class="month-head">
+        <h3>${esc(mFirst.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</h3>
+        ${k === thisK ? '<span class="pill now-pill">This month</span>' : ''}
+        <span class="grow"></span>
+        <span class="mstat">Entries <b>${rows.length}</b></span>
+        <span class="mstat paid">Earned <b>${esc(money(total))}</b></span>
+      </div>
+      <div class="spend-cats">${pills}</div>
+      <div class="table-wrap"><table class="tbl spend-tbl"><thead><tr><th>Date</th><th>Where from</th><th>Type</th><th>Paid into</th><th style="text-align:right">Amount</th><th style="text-align:right">Actions</th></tr></thead>
+      <tbody>${rows.map(x => `<tr${x.date === tISO ? ' class="is-today"' : ''}>
+        <td class="mono">${esc(fromISO(x.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))}</td>
+        <td><div class="nm">${esc(x.source)}</div>${x.note ? `<div class="nt" title="${esc(x.note)}">${esc(x.note)}</div>` : ''}</td>
+        <td>${earnTag(x.type)}${x.auto ? ` <span class="auto" title="Added automatically">${ic('zap')}Auto</span>` : ''}</td>
+        <td class="acct-cell">${x.account ? esc(x.account) : '<span class="muted">—</span>'}</td>
+        <td class="mono" style="text-align:right">+${esc(money(x.amount))}</td>
+        <td><div class="row-actions">
+          <button class="icon-btn sm" title="Edit" data-act="er-edit" data-id="${x.id}">${ic('edit')}</button>
+          <button class="icon-btn sm" title="Delete" data-act="er-del" data-id="${x.id}">${ic('trash')}</button></div></td></tr>`).join('')}</tbody></table></div>
+      <div class="tfoot-sum"><span>${rows.length} entr${rows.length === 1 ? 'y' : 'ies'}</span><span>Total earned <b>${esc(money(total))}</b></span></div>
+    </section>`;
+  }).join('');
+  const more = olderBtn(months.length - shown.length, 'er-all');
+  return head + bar + stats + plans + `<div class="month-list">${tables}${more}</div>`;
+}
+
+// ---- repeating earnings: automatic (added by itself) or manual (marked received), like autopay and manual bills
+const planById = id => state.plans.find(p => p.id === id);
+// paydays in a span that aren't received yet. Ones from before it was added don't count.
+const expected = (a, b) => state.plans.flatMap(e => occurrencesBetween(e, new Date(Math.max(a, fromISO(e.created))), b).filter(d => !isMarkedPaid(e, d)).map(d => ({ e, d })));
+// manual ones to act on: payday is today or has passed
+const plansWaiting = () => state.plans.filter(p => !p.autopay || p.autoFrom).flatMap(e => [...overdueFor(e), ...(e.autopay ? [] : occurrencesBetween(e, today(), today()).filter(d => !isPaid(e, d)))].map(d => ({ e, d }))).sort((x, y) => x.d - y.d);
+const gotBtn = (p, d, compact = false) => `<button class="pay-btn${compact ? ' compact' : ''}" data-act="pl-got" data-id="${p.id}" data-date="${toISO(d)}" title="Mark ${esc(p.name)} for ${esc(fmtLong(d))} as received" aria-label="Mark ${esc(p.name)} received">${ic('check')}${compact ? '' : '<span>Mark received</span>'}</button>`;
+
+function planCard() {
+  if (!state.plans.length) return '';
+  const rows = state.plans.map(p => ({ p, d: openDue(p) })).sort((x, y) => (x.d || 9e15) - (y.d || 9e15));
+  const perMonth = round2(state.plans.reduce((s, p) => s + monthlyEq(p), 0));
+  return `<section class="card plan-card"><div class="card-head"><div><h3>Repeating earnings</h3><div class="sub">About ${esc(money(perMonth))} a month</div></div></div>
+    <div class="up-list">${rows.map(({ p, d }) => {
+      const more = overdueFor(p).length - 1;
+      return `<div class="up-row${d ? '' : ' is-off'}" data-act="pl-edit" data-id="${p.id}">
+        <div class="date-block"><div class="m">${d ? monShort(d) : '—'}</div><div class="d">${d ? d.getDate() : '—'}</div></div>
+        <div style="min-width:0"><button type="button" class="nm" data-act="pl-edit" data-id="${p.id}" title="Edit ${esc(p.name)}">${esc(p.name)}</button>
+          <div class="meta">${earnTag(p.type)}${autoTag(p)}<span class="acct">${esc(FREQS[p.freq].label)}${p.account ? ` · ${esc(p.account)}` : ''}${more > 0 ? ` · ${more} more waiting` : ''}</span></div></div>
+        <div class="amt">+${esc(money(p.amount))}</div>
+        ${d ? dueTag(p, d) : `<span class="when">${p.active ? 'ENDED' : 'PAUSED'}</span>`}
+        <div class="row-actions">${d ? gotBtn(p, d) : ''}<button class="icon-btn sm" title="Edit, skip, pause or delete" aria-haspopup="menu" data-act="pl-menu" data-id="${p.id}">${ic('more')}</button></div>
+      </div>`; }).join('')}</div></section>`;
+}
+function planMenu(el) {
+  const p = planById(el.dataset.id); if (!p) return;
+  const d = openDue(p);
+  Controls.menu(el, [
+    { label: 'Edit', icon: ic('edit'), run: () => openPlan(p.id) },
+    { label: d ? `Skip ${fmtShort(d)}` : 'Skip', icon: ic('right'), disabled: !d, run: () => skipPlan(p.id, toISO(d)) },
+    { label: p.active ? 'Pause' : 'Resume', icon: ic(p.active ? 'pause' : 'play'), run: () => togglePause(p.id) },
+    { label: 'Delete', icon: ic('trash'), run: () => deletePlan(p.id) },
+  ]);
+}
+// a payday with no pay: it's done, without an entry
+function skipPlan(id, iso) {
+  const p = planById(id); if (!p) return;
+  paidMap(p)[iso] = iso;
+  save(); render();
+  toast(`${p.name} · ${fmtShort(fromISO(iso))} skipped`, false, () => { delete paidMap(p)[iso]; save(); render(); });
+}
+function deletePlan(id) {
+  const i = state.plans.findIndex(p => p.id === id); if (i < 0) return;
+  const [p] = state.plans.splice(i, 1);
+  save(); render();
+  toast(`${p.name} won't repeat anymore. What you already earned stays.`, false, () => { state.plans.splice(i, 0, p); save(); render(); });
+}
+
+// ---- add / edit a repeating earning
+const planModal = $('#planModal'), planForm = $('#planForm');
+let planEditing = null;
+function openPlan(id = null) {
+  const p = id ? planById(id) : null, f = planForm.elements, type = p?.type ?? earnUi.type;
+  planEditing = p ? id : null;
+  $('#planTitle').textContent = p ? 'Edit repeating earning' : 'Add repeating earning';
+  $('#planDel').hidden = !p; $('#planError').hidden = true;
+  f.freq.innerHTML = Object.entries(FREQS).map(([k, x]) => `<option value="${k}">${x.label}</option>`).join('');
+  f.type.innerHTML = Object.keys(EARN_TYPES).map(k => `<option ${k === type ? 'selected' : ''}>${esc(k)}</option>`).join('');
+  f.account.innerHTML = acctOptions(p?.account ?? mainAcct()?.name ?? '', false);
+  f.source.value = p?.name ?? ''; f.amount.value = p?.amount ?? ''; f.freq.value = p?.freq ?? 'monthly';
+  f.start.value = p?.start ?? toISO(today()); f.end.value = p?.end ?? '';
+  f.auto.checked = p ? p.autopay : true;
+  Controls.refresh(planForm);
+  planModal.showModal();
+  f.source.focus();
+}
+planForm.addEventListener('submit', ev => {
+  ev.preventDefault();
+  const f = planForm.elements, err = errorIn('#planError');
+  const p = planEditing && planById(planEditing), name = f.source.value.trim(), amount = readAmt(f.amount);
+  if (planEditing && !p) return planModal.close(); // deleted in another window
+  if (!name) return err('Type where the money comes from.');
+  if (!(amount > 0)) return err('Enter how much you get each time.');
+  if (!f.start.value) return err('Pick a payday.');
+  if (f.end.value && f.end.value < f.start.value) return err('End date is before the payday.');
+  const data = { name, amount, freq: f.freq.value, start: f.start.value, end: f.end.value || '', type: f.type.value, account: f.account.value, autopay: f.auto.checked };
+  if (p) {
+    // automatic only covers the time it's on: a payday still waiting stays waiting
+    if (!data.autopay) p.autoFrom = '';
+    else if (!p.autopay) p.autoFrom = toISO(today());
+    if (p.start !== data.start || p.freq !== data.freq) changeSchedule(p, data.start, data.freq);
+    Object.assign(p, data);
+  } else state.plans.push({ id: uid(), active: true, created: toISO(today()), category: '', notes: '', pauses: [], paid: {}, autoFrom: '', ...data });
+  save(); planModal.close(); render();
+  toast(p ? 'Saved changes' : `Added ${name}`);
+});
+$('#planDel').addEventListener('click', () => { const id = planEditing; planModal.close(); deletePlan(id); });
+
+// ---- mark one payday received: how much, which day, and whether the account's balance already has it
+const gotModal = $('#gotModal'), gotForm = $('#gotForm');
+let gotCtx = null; // { id, iso }
+const gotCheck = p => { const a = state.lists.accounts.find(x => x.name === p.account && hasBal(x)); return a ? { a, last: sortedChecks(a).pop() } : null; };
+function openGot(id, iso) {
+  const p = planById(id); if (!p || isMarkedPaid(p, fromISO(iso))) return;
+  gotCtx = { id, iso };
+  const t = toISO(today());
+  $('#gotMsg').innerHTML = `<b>${esc(p.name)}</b> · ${esc(fmtLong(fromISO(iso)))}`;
+  $('#gotError').hidden = true;
+  gotForm.amount.value = p.amount.toFixed(2);
+  gotForm.date.value = iso < t ? iso : t;
+  syncGot(true);
+  Controls.refresh(gotForm);
+  gotModal.showModal();
+  gotForm.amount.focus(); gotForm.amount.select();
+}
+function syncGot(reset) {
+  const p = gotCtx && planById(gotCtx.id); if (!p) return;
+  const c = gotCheck(p), t = toISO(today()), on = gotForm.date.value || t, same = !!c && !c.last.eod && on === c.last.date;
+  $('#gotSeenField').hidden = !same;
+  if (reset) gotForm.seen.checked = same && on < t;
+  if (!c) { $('#gotHint').textContent = ''; return; }
+  const set = `${money(c.last.balance)} you set for ${c.a.name} on ${fmtShort(fromISO(c.last.date))}`;
+  $('#gotSeenText').textContent = `It was already in when I set ${c.a.name} to ${money(c.last.balance)} that day`;
+  $('#gotHint').textContent = on < c.last.date || (c.last.eod && on === c.last.date) || (same && gotForm.seen.checked) ? `Already in the ${set}, so it won't be added again.` : `Added to ${c.a.name}.`;
+}
+gotForm.addEventListener('change', ev => syncGot(ev.target.name === 'date'));
+gotForm.addEventListener('submit', ev => {
+  ev.preventDefault();
+  const { id, iso } = gotCtx, p = planById(id), v = readAmt(gotForm.amount), on = gotForm.date.value, err = errorIn('#gotError');
+  if (!p || isMarkedPaid(p, fromISO(iso))) return gotModal.close();
+  if (!(v > 0)) return err('Enter how much you got.');
+  if (!isISO(on)) return err('Pick the day you got it.');
+  if (on > toISO(today())) return err("The date can't be in the future.");
+  const seen = !$('#gotSeenField').hidden && gotForm.seen.checked ? gotCheck(p).last : null;
+  const x = logPlan(state, p, iso, on, v, false);
+  if (seen) seen.seen.push(`e${x.id}`);
+  save(); gotModal.close(); render();
+  toast(`${p.name} received · ${money(x.amount)}`, false, () => {
+    state.earn = state.earn.filter(y => y !== x); delete paidMap(p)[iso];
+    if (seen) seen.seen = seen.seen.filter(k => k !== `e${x.id}`);
+    save(); render();
+  });
+});
+function tellPlans() {
+  const l = planAdded; planAdded = [];
+  if (l.length) toast(l.length === 1 ? `${l[0].source} added to Earnings · ${money(l[0].amount)}` : `${l.length} repeating earnings added · ${money(spendSum(l))}`, false, null, 6000);
+}
+
+function addEarn(ev) {
+  ev.preventDefault();
+  const f = ev.target.elements, err = errorIn('#earnAddErr');
+  const source = f.source.value.trim(), amount = readAmt(f.amount), date = f.date.value;
+  if (!source) { err('Type where the money came from.'); return f.source.focus(); }
+  if (!(amount > 0)) { err('Enter how much you earned.'); return f.amount.focus(); }
+  if (!isISO(date)) return err('Pick the date.');
+  const x = { id: uid(), date, source, amount: round2(amount), type: f.type.value, account: f.account.value, note: '' };
+  state.earn.push(x);
+  Object.assign(earnUi, { type: x.type, acct: x.account, date: date === toISO(today()) ? '' : date });
+  f.source.value = f.amount.value = '';
+  save(); render();
+  $('#ea-src')?.focus();
+  toast(`Added ${source} · ${money(x.amount)}${x.account ? ` to ${x.account}` : ''}`, false, () => { state.earn = state.earn.filter(y => y !== x); save(); render(); });
+}
+function deleteEarn(id) {
+  const i = state.earn.findIndex(x => x.id === id); if (i < 0) return;
+  const [x] = state.earn.splice(i, 1);
+  // a manual payday goes back to waiting, like un-marking a bill; an automatic one is skipped, or it would come right back
+  const p = x.plan && planById(x.plan), back = p && !p.autopay && paidMap(p)[x.due];
+  if (back) delete paidMap(p)[x.due];
+  save(); render();
+  toast(`Deleted ${x.source}${back ? `. ${fmtShort(fromISO(x.due))} is waiting again` : ''}`, false, () => { state.earn.splice(i, 0, x); if (back) paidMap(p)[x.due] = back; save(); render(); });
+}
+
+// ---- edit one earning
+const earnModal = $('#earnModal'), earnForm = $('#earnForm');
+let earnEditing = null;
+function openEarn(id) {
+  const x = state.earn.find(y => y.id === id); if (!x) return;
+  earnEditing = id;
+  const f = earnForm.elements;
+  f.type.innerHTML = Object.keys(EARN_TYPES).map(k => `<option ${k === x.type ? 'selected' : ''}>${esc(k)}</option>`).join('');
+  f.account.innerHTML = acctOptions(x.account, false);
+  f.source.value = x.source; f.amount.value = x.amount; f.date.value = x.date; f.note.value = x.note;
+  $('#earnError').hidden = true;
+  Controls.refresh(earnForm);
+  earnModal.showModal();
+  f.source.focus();
+}
+earnForm.addEventListener('submit', ev => {
+  ev.preventDefault();
+  const x = state.earn.find(y => y.id === earnEditing), f = earnForm.elements;
+  const err = errorIn('#earnError');
+  if (!x) return earnModal.close();
+  const source = f.source.value.trim(), amount = readAmt(f.amount);
+  if (!source) return err('Type where the money came from.');
+  if (!(amount > 0)) return err('Enter how much you earned.');
+  if (!f.date.value) return err('Pick the date.');
+  Object.assign(x, { source, amount: round2(amount), date: f.date.value, type: f.type.value, account: f.account.value, note: f.note.value.trim() });
+  save(); earnModal.close(); render(); toast('Saved');
+});
+$('#earnDel').addEventListener('click', () => { const id = earnEditing; earnModal.close(); deleteEarn(id); });
+
+// ---------------------------------------------------------------- accounts
+// Accounts with a balance: earnings go in; expenses, paid bills and card payments come out.
+// "Update balance" records the real figure from the bank. See cleanChecks() for how it's stored.
+const hasBal = a => !!a.checks?.length;
+const isCardName = n => state.cards.some(c => c.name.toLowerCase() === n.trim().toLowerCase());
+const acctById = id => state.lists.accounts.find(a => a.id === id);
+const mainAcct = () => state.lists.accounts.find(a => a.main && hasBal(a));
+const sortedChecks = a => [...a.checks].sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : x.at - y.at));
+// everything that holds an account name, for renaming / deleting one
+const nameUsers = () => [...state.expenses, ...state.spend, ...state.earn, ...state.plans, ...state.cards.flatMap(c => c.payments), ...state.pays];
+const renameMoves = (old, to) => state.moves.forEach(m => { if (m.from === old) m.from = to; if (m.to === old) m.to = to; });
+const plusMoney = n => `${n > 0 ? '+' : n < 0 ? '−' : ''}${money(Math.abs(n))}`;
+
+// all money in and out of one account up to a day (never the future)
+function acctEntries(a, upto = toISO(today())) {
+  const out = [], add = (key, date, label, kind, amount, est = false, move = null) => { if (date <= upto && amount) out.push({ key, date, label, kind, amount, est, move }); };
+  state.earn.forEach(x => x.account === a.name && add(`e${x.id}`, x.date, x.source, 'Earning', x.amount));
+  state.spend.forEach(x => x.account === a.name && add(`s${x.id}`, x.date, x.item, 'Expense', -x.amount));
+  state.pays.forEach(p => p.account === a.name && add(p.key, p.date, p.name, p.card ? 'Card payment' : 'Bill', -p.amount, p.est));
+  state.cards.forEach(c => c.payments.forEach(p => p.account === a.name && add(`c${p.id}`, p.date, c.name, 'Card payment', -p.amount)));
+  state.moves.forEach(m => {
+    if (m.from === m.to) return;
+    const kind = m.note ? `Transfer · ${m.note}` : 'Transfer';
+    if (m.from === a.name) add(`t${m.id}`, m.date, `To ${m.to || 'a deleted account'}`, kind, -m.amount, false, m.id);
+    if (m.to === a.name) add(`t${m.id}`, m.date, `From ${m.from || 'a deleted account'}`, kind, m.amount, false, m.id);
+  });
+  return out;
+}
+// the account's history, oldest first, with the balance after each line
+function ledger(a, upto = toISO(today())) {
+  const checks = sortedChecks(a), rows = [], items = acctEntries(a, upto);
+  const after = (x, c) => x.date > c.date || (x.date === c.date && !c.eod && !c.seen.includes(x.key));
+  for (const x of items) { x.slot = checks.length - 1; while (x.slot >= 0 && !after(x, checks[x.slot])) x.slot--; }
+  let bal = 0, est = false;
+  checks.forEach((c, i) => {
+    rows.push({ check: c, date: c.date, was: i ? bal : null, amount: i ? round2(c.balance - bal) : null, bal: c.balance });
+    bal = c.balance; est = false;
+    items.filter(x => x.slot === i).sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0)).forEach(x => {
+      bal = round2(bal + x.amount); est ||= x.est;
+      rows.push({ ...x, bal });
+    });
+  });
+  return { rows, bal, est };
+}
+
+function viewAccounts() {
+  const add = `<button class="btn dark" data-act="ac-add">${ic('plus')}Add account</button>`;
+  const list = balAccts();
+  const head = pageHead('Accounts', "What's in each account", (list.length > 1 ? `<button class="btn" data-act="mv-add">${ic('repeat')}Transfer</button>` : '') + add);
+  const others = state.lists.accounts.filter(a => !hasBal(a));
+  const setup = others.length ? `<div class="card ac-others"><div class="card-head"><div><h3>No balance set</h3><div class="sub">You can pay from these, but RECUR doesn't track what's in them</div></div></div>
+    <div class="li-list">${others.map((a, i) => listRow('acct', a, i, others.length, `
+      <button class="btn sm" data-act="ac-add" data-id="${a.id}">${ic('plus')}Set balance</button>`)).join('')}</div></div>` : '';
+  if (!list.length) return head + `<div class="card empty"><div class="big">${ic('wallet')}</div>
+    <h2>No account balances yet</h2>
+    <p>Add an account and what's in it now. Earnings paid into it add up; expenses, paid bills and card payments come off. If it ever differs from your bank, update the balance and RECUR logs the change.</p>
+    <div class="acts">${add}</div></div>${setup ? `<div style="margin-top:24px">${setup}</div>` : ''}`;
+
+  const k = toISO(today()).slice(0, 7), books = list.map(a => ({ a, ...ledger(a) }));
+  const moved = (rows, sign, moves = true) => round2(rows.filter(r => !r.check && (moves || !r.move) && r.date.slice(0, 7) === k && r.amount * sign > 0).reduce((s, r) => s + r.amount, 0));
+  const total = round2(books.reduce((s, b) => s + b.bal, 0)), est = books.some(b => b.est) ? '~' : '';
+  const inM = books.reduce((s, b) => s + moved(b.rows, 1, false), 0), outM = books.reduce((s, b) => s + moved(b.rows, -1, false), 0); // moving money isn't in or out
+  const noE = earnInMonth(k).filter(x => !x.account).length, noS = state.spend.filter(s => spendKey(s) === k && !s.account).length;
+  const noB = state.expenses.filter(e => e.active && !isEnded(e) && !e.account).length, no = noE + noS + noB;
+  const parts = [[noE, 'earning'], [noS, 'expense'], [noB, 'bill']].filter(([n]) => n).map(([n, w]) => count(n, w));
+  const stats = `<div class="grid stats">
+    ${stat({ label: 'Total balance', value: `<span class="${total < 0 ? 'neg-amt' : ''}">${est}${esc(money(total))}</span>`, icon: 'wallet', cls: 'yellow', badge: count(list.length, 'account') })}
+    ${stat({ label: 'In this month', value: esc(plusMoney(inM)), sub: 'Counted in your balances', icon: 'cash' })}
+    ${stat({ label: 'Out this month', value: esc(plusMoney(outM)), sub: 'Bills, expenses, cards', icon: 'cart' })}
+    ${stat({ label: 'No account picked', value: String(no), sub: no ? parts.join(', ') :'Everything is counted', icon: 'alert' })}
+  </div>`;
+  const tiles = books.map(({ a, rows, bal, est }) => {
+    const { bg, fg } = tagColors(defaultColor(a.name)), checks = rows.filter(r => r.check), last = checks[checks.length - 1];
+    const what = checks.length === 1 ? 'first set' : last.amount ? plusMoney(last.amount) : 'matched';
+    return `<article class="card cc">
+      <div class="cc-face" style="background:${bg};color:${fg}">
+        <div class="cc-top"><span class="cc-name" title="${esc(a.name)}">${esc(a.name)}</span>${a.main ? '<span class="ac-main">Default</span>' : ''}</div>
+        <div class="cc-lbl">Balance</div>
+        <div class="cc-owed" style="--n:${money(bal).length + 1}">${est ? '~' : ''}${esc(money(bal))}</div>
+      </div>
+      <div class="cc-body"><div class="cc-rows ac-rows">
+        <div class="cc-row"><span class="tk-lbl">In this month</span><span class="v">${esc(plusMoney(moved(rows, 1)))}</span></div>
+        <div class="cc-row"><span class="tk-lbl">Out this month</span><span class="v">${esc(plusMoney(moved(rows, -1)))}</span></div>
+        <div class="cc-row"><span class="tk-lbl">Last updated</span><span class="v">${esc(fmtShort(fromISO(last.date)))} · ${esc(what)}</span></div>
+      </div></div>
+      <div class="cc-foot">
+        <button class="btn sm dark" data-act="ac-bal" data-id="${a.id}">${ic('dollar')}Update balance</button>
+        <span class="grow"></span>
+        <button class="icon-btn sm" title="Account history" data-act="ac-hist" data-id="${a.id}">${ic('history')}</button>
+        <button class="icon-btn sm" title="Edit, move or delete" aria-haspopup="menu" data-act="ac-menu" data-id="${a.id}">${ic('more')}</button>
+      </div></article>`;
+  }).join('');
+  return head + stats + `<div class="cc-grid">${tiles}</div>${setup ? `<div style="margin-top:24px">${setup}</div>` : ''}`;
+}
+
+function acctMenu(el) {
+  const a = acctById(el.dataset.id); if (!a) return;
+  const list = balAccts(), i = list.indexOf(a);
+  Controls.menu(el, [
+    { label: 'Edit account', icon: ic('edit'), run: () => openAcct(a.id, true) },
+    { label: 'Move earlier', icon: ic('up'), disabled: i === 0, run: () => moveItem('acct', a.id, -1) },
+    { label: 'Move later', icon: ic('down'), disabled: i === list.length - 1, run: () => moveItem('acct', a.id, 1) },
+    { label: 'Delete account', icon: ic('trash'), run: () => openItem('acct', 'delete', a) },
+  ]);
+}
+
+// a balance the user typed in, for a day (see cleanChecks)
+function addCheck(a, balance, date, note = '') {
+  const t = toISO(today()), c = { id: uid(), date, at: Date.now(), balance: round2(balance), eod: date < t, seen: [], note };
+  // bills ticked today count as already in it too, also when this is the first balance and they have no record yet
+  if (!c.eod) c.seen = [...new Set([...acctEntries(a).filter(x => x.date === t).map(x => x.key),
+    ...state.expenses.filter(e => e.account === a.name).flatMap(e => Object.entries(paidMap(e)).filter(([, on]) => on === t).map(([iso]) => payKey(e, iso)))])];
+  (a.checks ||= []).push(c);
+  return c;
+}
+const payKey = (e, iso) => `b${e.id}|${iso}`; // the key syncPays() gives a paid bill's record
+const setMain = (a, on) => state.lists.accounts.forEach(x => { if (x === a) x.main = on; else if (on) x.main = false; });
+
+// ---- add / edit an account
+const acModal = $('#acModal'), acForm = $('#acForm');
+let acEditing = null;
+function openAcct(id = null, edit = false) {
+  const a = id ? acctById(id) : null, f = acForm.elements;
+  acEditing = edit && a ? a.id : null;
+  $('#acTitle').textContent = edit ? 'Edit account' : 'Add account';
+  $('#acStart').hidden = edit; $('#acStop').hidden = !edit || !hasBal(a); $('#acMain').hidden = edit && !hasBal(a); $('#acError').hidden = true;
+  f.name.value = a?.name ?? ''; f.balance.value = ''; f.date.value = toISO(today());
+  f.main.checked = edit ? !!a.main : !mainAcct();
+  Controls.refresh(acForm);
+  acModal.showModal();
+  (a && !edit ? f.balance : f.name).focus();
+}
+acForm.addEventListener('submit', ev => {
+  ev.preventDefault();
+  const f = acForm.elements, err = errorIn('#acError');
+  const name = f.name.value.trim(), list = state.lists.accounts, same = list.find(x => x.name.toLowerCase() === name.toLowerCase());
+  if (!name) return err('Give the account a name.');
+  if (acEditing) {
+    const a = acctById(acEditing);
+    if (!a) return acModal.close();
+    if (same && same !== a) return err(`There's already an account called "${same.name}".`);
+    if (isCardName(name)) return err('You already have a credit card with that name.');
+    if (a.name !== name) { nameUsers().forEach(x => { if (x.account === a.name) x.account = name; }); renameMoves(a.name, name); a.name = name; }
+    if (hasBal(a)) setMain(a, f.main.checked);
+    save(); acModal.close(); render();
+    return toast('Saved');
+  }
+  if (same && hasBal(same)) return err(`${same.name} already has a balance. Use Update balance on its card.`);
+  if (isCardName(name)) return err('That is one of your credit cards. Update what you owe on the Credit cards page.');
+  const v = parseFloat(f.balance.value);
+  if (!isFinite(v)) return err("Enter what's in the account.");
+  if (!f.date.value) return err('Pick the date.');
+  if (f.date.value > toISO(today())) return err("The date can't be in the future.");
+  const a = same || { id: uid(), name };
+  if (!same) list.push(a);
+  addCheck(a, v, f.date.value);
+  setMain(a, f.main.checked);
+  save(); acModal.close(); render();
+  toast(`${a.name} · ${money(ledger(a).bal)}`);
+});
+$('#acStop').addEventListener('click', () => {
+  const a = acctById(acEditing); if (!a) return;
+  const { checks, main } = a;
+  delete a.checks; a.main = false;
+  save(); acModal.close(); if (acHistModal.open) acHistModal.close(); render();
+  toast(`${a.name} no longer has a balance`, false, () => { a.checks = checks; a.main = main; save(); render(); });
+});
+
+// ---- update the balance to what the bank says
+const abModal = $('#abModal'), abForm = $('#abForm');
+let abId = null;
+function openAcctBal(id) {
+  const a = acctById(id); if (!a || !hasBal(a)) return;
+  abId = id;
+  const f = abForm.elements;
+  f.balance.value = ''; f.date.value = toISO(today()); f.note.value = '';
+  $('#abError').hidden = true;
+  syncAbDiff();
+  Controls.refresh(abForm);
+  abModal.showModal();
+  f.balance.focus();
+}
+function syncAbDiff() {
+  const a = acctById(abId), f = abForm.elements; if (!a) return;
+  const t = toISO(today()), date = f.date.value || t, { bal, est } = ledger(a, date), v = parseFloat(f.balance.value), diff = round2(v - bal);
+  $('#abMsg').innerHTML = `<b>${esc(a.name)}</b> · RECUR has ${est ? '~' : ''}${esc(money(bal))}${date < t ? ` for ${esc(fmtShort(fromISO(date)))}` : ''}`;
+  $('#abDiff').textContent = !isFinite(v) ? 'Copy the balance from your bank app.'
+    : !diff ? 'It matches. RECUR logs that you checked.'
+    : `${money(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than RECUR has. It's logged as a ${plusMoney(diff)} change.`;
+  // autopay due today only comes off tomorrow: say so, in case the bank already took it
+  const due = date === t ? upcoming(today(), today()).filter(x => x.e.autopay && x.e.account === a.name && !isPaid(x.e, x.d)) : [];
+  $('#abAuto').hidden = !due.length;
+  $('#abAuto').textContent = due.length ? `Autopay due today (${due.map(x => `${x.e.name} ${amtText(x.e, x.d)}`).join(', ')}) comes off tomorrow. If your bank already took it, mark it paid on the Bills page before you save this.` : '';
+  const pay = date === t ? expected(today(), today()).filter(x => x.e.autopay && x.e.account === a.name) : [];
+  if (pay.length) {
+    $('#abAuto').hidden = false;
+    $('#abAuto').textContent += `${due.length ? ' ' : ''}Automatic earnings due today (${pay.map(x => `${x.e.name} ${money(x.e.amount)}`).join(', ')}) are added tomorrow. If the money is already in, mark it received on the Earnings page before you save this.`;
+  }
+}
+abForm.addEventListener('input', syncAbDiff);
+abForm.addEventListener('change', syncAbDiff);
+abForm.addEventListener('submit', ev => {
+  ev.preventDefault();
+  const a = acctById(abId), f = abForm.elements, v = parseFloat(f.balance.value), err = errorIn('#abError');
+  if (!a || !hasBal(a)) return abModal.close();
+  if (!isFinite(v)) return err('Enter the balance your bank shows.');
+  if (!f.date.value) return err('Pick the date.');
+  if (f.date.value > toISO(today())) return err("The date can't be in the future.");
+  const last = sortedChecks(a).pop();
+  if (f.date.value < last.date) return err(`You already set this balance on ${fmtShort(fromISO(last.date))}. Pick that day or later.`);
+  const diff = round2(v - ledger(a, f.date.value).bal), c = addCheck(a, v, f.date.value, f.note.value.trim());
+  save(); abModal.close(); render();
+  toast(`${a.name} · ${diff ? `${plusMoney(diff)} change logged` : 'balance matches'}`, false, () => { a.checks = a.checks.filter(x => x !== c); save(); render(); });
+});
+
+// ---- transfers: money moved between two of your accounts { id, date, from, to, amount, note } in state.moves.
+// Never earning or spending: they only show in the two accounts' balances and histories.
+const mvModal = $('#mvModal'), mvForm = $('#mvForm');
+function openMove(toId = null) {
+  const list = balAccts();
+  if (list.length < 2) return toast('Add a second account first', true);
+  const f = mvForm.elements, to = toId && acctById(toId), bals = list.map(a => ({ a, ...ledger(a) }));
+  const richest = bals.filter(b => b.a !== to).sort((x, y) => y.bal - x.bal)[0].a;
+  const from = to ? richest : (mainAcct() || list[0]), dest = to || list.find(a => a !== from);
+  const opts = pick => bals.map(({ a, bal, est }) => `<option value="${a.id}" ${a === pick ? 'selected' : ''}>${esc(a.name)} · ${est ? '~' : ''}${esc(money(bal))}</option>`).join('');
+  f.from.innerHTML = opts(from); f.to.innerHTML = opts(dest);
+  f.amount.value = ''; f.date.value = toISO(today()); f.note.value = '';
+  $('#mvError').hidden = true;
+  syncMove();
+  Controls.refresh(mvForm);
+  mvModal.showModal();
+  f.amount.focus();
+}
+function syncMove() {
+  const f = mvForm.elements, a = acctById(f.from.value), v = parseFloat(f.amount.value);
+  if (!a) return;
+  const left = round2(ledger(a).bal - (v > 0 ? v : 0));
+  $('#mvHint').textContent = !(v > 0) ? "This doesn't count as earning or spending." : left < 0 ? `${a.name} would be ${money(-left)} short.` : `Leaves ${money(left)} in ${a.name}.`;
+}
+mvForm.addEventListener('input', syncMove);
+mvForm.addEventListener('change', syncMove);
+mvForm.addEventListener('submit', ev => {
+  ev.preventDefault();
+  const f = mvForm.elements, err = errorIn('#mvError');
+  const from = acctById(f.from.value), to = acctById(f.to.value), v = readAmt(f.amount);
+  if (!from || !to) return mvModal.close();
+  if (from === to) return err('Pick two different accounts.');
+  if (!(v > 0)) return err('Enter how much you moved.');
+  if (!f.date.value) return err('Pick the date.');
+  if (f.date.value > toISO(today())) return err("The date can't be in the future.");
+  const m = { id: uid(), date: f.date.value, from: from.name, to: to.name, amount: round2(v), note: f.note.value.trim() };
+  state.moves.push(m);
+  save(); mvModal.close(); render();
+  toast(`Moved ${money(m.amount)} to ${to.name}`, false, () => { state.moves = state.moves.filter(x => x !== m); save(); render(); });
+});
+function deleteMove(id) {
+  const i = state.moves.findIndex(m => m.id === id); if (i < 0) return;
+  const [m] = state.moves.splice(i, 1);
+  save(); render();
+  toast(`Transfer of ${money(m.amount)} deleted`, false, () => { state.moves.splice(i, 0, m); save(); render(); });
+}
+
+// ---- everything that changed one account's balance
+const acHistModal = $('#acHistModal');
+let acHist = null; // { id, all }
+const AC_HIST_SHOWN = 60;
+function openAcctHist(id) { acHist = { id, all: false }; if (drawAcctHist()) { acHistModal.showModal(); $('#acHistBody').scrollTop = 0; } }
+function drawAcctHist() {
+  const a = acHist && acctById(acHist.id);
+  if (!a || !hasBal(a)) { acHistModal.close(); return false; }
+  const { rows, bal, est } = ledger(a), all = rows.slice().reverse(), list = acHist.all ? all : all.slice(0, AC_HIST_SHOWN);
+  const inn = rows.filter(r => !r.check && r.amount > 0), out = rows.filter(r => !r.check && r.amount < 0), ups = rows.filter(r => r.check && r.was !== null);
+  const sum = l => round2(l.reduce((s, r) => s + r.amount, 0));
+  const st = (l, v, sub) => `<div class="hist-stat"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
+  $('#acHistTitle').textContent = `${a.name} — history`;
+  $('#acHistBody').innerHTML = `<div class="hist-stats">
+      ${st('Balance now', `${est ? '~' : ''}${esc(money(bal))}`, `since ${esc(fmtShort(fromISO(rows[0].date)))}`)}
+      ${st('Money in', esc(plusMoney(sum(inn))), `${inn.length} entr${inn.length === 1 ? 'y' : 'ies'}`)}
+      ${st('Money out', esc(plusMoney(sum(out))), `${out.length} entr${out.length === 1 ? 'y' : 'ies'}`)}
+      ${st('Your updates', esc(plusMoney(sum(ups))), count(ups.length, 'update'))}
+    </div>
+    <div class="table-wrap hist-table"><table class="tbl hist ac-hist"><thead><tr><th>Date</th><th>What</th><th style="text-align:right">Change</th><th style="text-align:right">Balance</th><th></th></tr></thead><tbody>${list.map(r => `<tr${r.check ? ' class="is-next"' : ''}>
+      <td class="mono">${esc(fmtLong(fromISO(r.date)))}</td>
+      <td><b>${r.check ? (r.was === null ? 'Starting balance' : r.amount ? 'Balance updated' : 'Balance checked') : esc(r.label)}</b>
+        <div class="nt">${r.check ? esc([r.was === null ? '' : r.amount ? `${money(r.was)} → ${money(r.bal)}` : 'It matched', r.check.note].filter(Boolean).join(' · ')) : esc(r.kind)}</div></td>
+      <td class="mono" style="text-align:right">${r.amount === null ? '—' : `${r.est ? '~' : ''}${esc(plusMoney(r.amount))}`}</td>
+      <td class="mono" style="text-align:right">${esc(money(r.bal))}</td>
+      <td><div class="row-actions">${r.check && a.checks.length > 1 ? `<button class="icon-btn sm" title="Remove this update" data-act="ac-check-del" data-id="${a.id}" data-c="${r.check.id}">${ic('trash')}</button>` : r.move ? `<button class="icon-btn sm" title="Delete this transfer (from both accounts)" data-act="mv-del" data-id="${r.move}">${ic('trash')}</button>` : ''}</div></td></tr>`).join('')}</tbody></table></div>
+    ${all.length > list.length ? `<button class="btn sm hist-more" data-act="ac-hist-all">Show all ${all.length}</button>` : ''}`;
+  return true;
+}
+function deleteCheck(id, cid) {
+  const a = acctById(id), i = a?.checks?.findIndex(c => c.id === cid) ?? -1;
+  if (i < 0 || a.checks.length < 2) return;
+  const [c] = a.checks.splice(i, 1);
+  save(); render();
+  toast('Update removed', false, () => { a.checks.splice(i, 0, c); save(); render(); });
+}
+$('#acHistEdit').addEventListener('click', () => openAcct(acHist.id, true));
+$('#acHistBal').addEventListener('click', () => openAcctBal(acHist.id));
+
+// ---------------------------------------------------------------- credit cards
+const cardById = id => state.cards.find(c => c.id === id);
+// the card's due date in month m of year y (day 31 → that month's last day)
+const ccDueIn = (c, y, m) => { const f = new Date(y, m, 1); return new Date(f.getFullYear(), f.getMonth(), Math.min(c.dueDay, daysInMonth(f.getFullYear(), f.getMonth()))); };
+const ccPrevDue = (c, d) => ccDueIn(c, d.getFullYear(), d.getMonth() - 1);
+function ccNextDue(c, from = today()) {
+  const d = ccDueIn(c, from.getFullYear(), from.getMonth());
+  return d < from ? ccDueIn(c, from.getFullYear(), from.getMonth() + 1) : d;
+}
+const ccPaysIn = (c, a, b) => c.payments.filter(p => { const d = fromISO(p.date); return d > a && (!b || d <= b); }); // (a, b]
+// Where the card stands this month:
+//  clear — nothing owed, so nothing to remind about
+//  late  — the last due date passed and wasn't covered (only counts due dates after the card was added)
+//  paid  — payments for the coming due date cover the monthly payment
+//  part  — paid so far for the due date in question, left — what's still to pay of the monthly payment
+// A payment counts for the due date it comes before; a late one counts for the missed due date first.
+function ccStatus(c) {
+  const t = today(), next = ccNextDue(c, t), prev = ccPrevDue(c, next), byDate = l => l.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const before = byDate(ccPaysIn(c, ccPrevDue(c, prev), prev)), rest = byDate(ccPaysIn(c, prev)), clear = c.balance <= 0;
+  let carry = 0;
+  if (prev >= fromISO(c.created) && !ccCovers(c, before)) {
+    const short = round2((before.at(-1)?.min ?? c.minPay) - spendSum(before));
+    let got = 0, ok = false;
+    while (rest.length && !ok) { const p = rest.shift(); got = round2(got + p.amount); ok = p.full || p.min === undefined || got >= short; }
+    if (!ok) return { next, late: prev, paid: false, clear, part: got, left: Math.max(0, round2(short - got)) };
+    if (short > 0) carry = Math.max(0, round2(got - short));
+  }
+  const paid = ccCovers(c, rest, carry), part = paid ? 0 : round2(carry + spendSum(rest));
+  return { next, late: null, paid, clear, part, left: paid ? 0 : Math.max(0, round2(c.minPay - part)) };
+}
+// Do these payments cover one due date? Yes when they reach the monthly payment planned at the time, or paid off the
+// card. With no monthly payment set, any payment does. Payments from before 1.3.0 don't have `min`: they count.
+function ccCovers(c, list, carry = 0) {
+  if (list.some(p => p.full || p.min === undefined)) return true;
+  const need = list.length ? list[list.length - 1].min : c.minPay;
+  return need > 0 ? round2(carry + spendSum(list)) >= need : list.length > 0;
+}
+// cards that need paying soon (or are late): for the bell, Overview, toasts and desktop reminders
+function ccAlerts(days = state.settings.soonDays) {
+  const t = today();
+  return state.cards.map(c => ({ c, s: ccStatus(c) }))
+    .filter(({ s }) => !s.clear && (s.late || (!s.paid && diffDays(t, s.next) <= days)))
+    .sort((a, b) => (a.s.late || a.s.next) - (b.s.late || b.s.next));
+}
+function ccTag(s) {
+  if (s.clear) return '<span class="when done">NOTHING OWED</span>';
+  if (s.late) { const n = diffDays(s.late, today()); return `<span class="when hot">${n} DAY${n === 1 ? '' : 'S'} LATE</span>`; }
+  if (s.paid) return '<span class="when paid-tag">PAID</span>';
+  return `<span class="when ${whenClass(s.next)}">${whenLabel(s.next)}</span>`;
+}
+// set what's owed by hand and log the difference; returns the log entry, or null when nothing changed
+function setOwed(c, balance, note = '') {
+  const was = c.balance, amount = round2(balance - was);
+  c.balance = round2(balance);
+  if (!amount) return null;
+  const x = { id: uid(), date: toISO(today()), amount, was, balance: c.balance, note };
+  (c.updates ||= []).push(x);
+  return x;
+}
+// Take a logged payment or change back out of what's owed; `amount` is what it did to the balance. When you typed in
+// the real figure after it, that figure still stands, so only the change logged with it is corrected.
+// Returns a function that puts it back.
+function takeBack(c, x, amount) {
+  const madeAt = y => y.id.slice(0, 8), later = (c.updates || []).find(u => u !== x && madeAt(u) > madeAt(x));
+  const shift = k => {
+    if (later) { later.was = round2(later.was - k); later.amount = round2(later.amount + k); }
+    else c.balance = round2(c.balance - k);
+  };
+  shift(amount);
+  return () => shift(-amount);
+}
+const byNewest = (a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.id.slice(0, 8) < b.id.slice(0, 8) ? 1 : -1); // ids start with the time they were made
+const ccUsed = c => (c.limit > 0 ? Math.max(0, c.balance) / c.limit : 0);
+const ccLevel = u => (u >= .9 ? 'hot' : u >= .3 ? 'warm' : '');
+const ccLast = c => c.payments.reduce((a, p) => (!a || p.date > a.date ? p : a), null);
+const ccPaidSince = (c, from) => c.payments.filter(p => fromISO(p.date) >= from).reduce((s, p) => s + p.amount, 0);
+const ccOwedText = n => (n < 0 ? `${money(-n)} credit` : money(n));
+
+function viewCards() {
+  const add = `<button class="btn dark" data-act="cc-add">${ic('plus')}Add card</button>`;
+  const head = pageHead('Credit cards', 'What you owe, your limits &amp; payments', add);
+  if (!state.cards.length) return head + `<div class="card empty"><div class="big">${ic('card')}</div>
+    <h2>No credit cards yet</h2>
+    <p>Add a card to keep track of what you owe, how much of its limit you're using, and every payment you make. RECUR reminds you before each monthly due date.</p>
+    <div class="acts">${add}</div></div>`;
+
+  const t = today(), cards = state.cards;
+  const owed = cards.reduce((s, c) => s + Math.max(0, c.balance), 0), limit = cards.reduce((s, c) => s + c.limit, 0);
+  const monthStart = new Date(t.getFullYear(), t.getMonth(), 1);
+  const paidMonth = cards.reduce((s, c) => s + ccPaidSince(c, monthStart), 0);
+  const nPaidMonth = cards.reduce((s, c) => s + c.payments.filter(p => fromISO(p.date) >= monthStart).length, 0);
+  const due = cards.map(c => ({ c, s: ccStatus(c) })).filter(x => !x.s.clear && !x.s.paid).sort((a, b) => (a.s.late || a.s.next) - (b.s.late || b.s.next))[0];
+  const used = limit > 0 ? owed / limit : 0;
+
+  const alerts = ccAlerts();
+  const lateN = alerts.filter(a => a.s.late).length;
+  const strip = alerts.length ? `<div class="alert-strip${lateN ? '' : ' soft'}">${ic(lateN ? 'alert' : 'clock')}<span class="grow">${lateN
+      ? `${lateN} card payment${lateN > 1 ? 's are' : ' is'} late. Pay ${lateN > 1 ? 'them' : 'it'}, then tap <b>Log payment</b>.`
+      : `${alerts.length} card payment${alerts.length > 1 ? 's' : ''} due in the next ${state.settings.soonDays} days.`}</span></div>` : '';
+
+  const stats = `<div class="grid stats">
+    ${stat({ label: 'Total owed', value: esc(money(owed)), icon: 'card', cls: 'yellow', badge: count(cards.length, 'card') })}
+    ${stat({ label: 'Available credit', value: esc(money(Math.max(0, limit - owed))), sub: `of ${esc(money(limit))} total limit`, icon: 'wallet', badge: limit > 0 ? `${Math.round(used * 100)}% used` : '' })}
+    ${stat({ label: 'Paid this month', value: esc(money(paidMonth)), icon: 'check', badge: count(nPaidMonth, 'payment') })}
+    ${stat({ label: 'Next payment', value: due ? fmtShort(due.s.late || due.s.next) : '—', sub: due ? `${esc(due.c.name)}${due.c.minPay ? ` · ${esc(money(due.c.minPay))}` : ''}` : 'Nothing due', icon: 'clock', badge: due ? (due.s.late ? 'LATE' : whenLabel(due.s.next)) : '' })}
+  </div>`;
+  return head + strip + stats + `<div class="cc-grid">${cards.map(ccTile).join('')}</div>`;
+}
+
+function ccTile(c) {
+  const s = ccStatus(c), u = ccUsed(c), pct = Math.round(u * 100), last = ccLast(c), upd = (c.updates || []).slice().sort(byNewest)[0], { bg, fg } = tagColors(c.color);
+  const over = c.limit > 0 && c.balance > c.limit;
+  return `<article class="card cc${s.late ? ' is-late' : ''}">
+    <div class="cc-face" style="background:${bg};color:${fg}">
+      <div class="cc-top"><span class="cc-name" title="${esc(c.name)}">${esc(c.name)}</span><span class="cc-chip" aria-hidden="true"></span></div>
+      <div class="cc-lbl">${c.balance < 0 ? 'In credit' : 'Owed'}</div>
+      <div class="cc-owed" style="--n:${money(Math.abs(c.balance)).length}">${esc(money(Math.abs(c.balance)))}</div>
+      <div class="cc-sub">${c.limit > 0 ? `of ${esc(money(c.limit))} limit` : 'No limit set'}</div>
+    </div>
+    <div class="cc-body">
+      ${c.limit > 0 ? `<div class="cc-meter ${over ? 'hot' : ccLevel(u)}" role="img" aria-label="${pct}% of the limit used"><span style="width:${Math.min(100, pct)}%"></span></div>
+      <div class="cc-meter-row"><span>${over ? `${esc(money(c.balance - c.limit))} over limit` : `${pct}% used`}</span><span>${esc(money(Math.max(0, c.limit - c.balance)))} available</span></div>` : ''}
+      <div class="cc-rows">
+        <div class="cc-row"><span class="tk-lbl">Payment due</span><span class="v">${esc(fmtShort(s.late || s.next))}</span>${ccTag(s)}</div>
+        <div class="cc-row"><span class="tk-lbl">Monthly payment</span><span class="v">${c.minPay ? esc(money(c.minPay)) : '—'}${c.minPay && s.part > 0 ? ` · ${esc(money(s.part))} paid` : ''}</span></div>
+        <div class="cc-row"><span class="tk-lbl">Last paid</span><span class="v">${last ? `${esc(money(last.amount))} · ${esc(fmtShort(fromISO(last.date)))}` : '—'}</span></div>
+        ${upd ? `<div class="cc-row"><span class="tk-lbl">Last update</span><span class="v"><span class="delta-in ${upd.amount > 0 ? 'up' : 'down'}">${esc(plusMoney(upd.amount))}</span> · ${esc(fmtShort(fromISO(upd.date)))}</span></div>` : ''}
+      </div>
+      ${c.notes ? `<div class="cc-notes" title="${esc(c.notes)}">${esc(c.notes)}</div>` : ''}
+    </div>
+    <div class="cc-foot">
+      <button class="btn sm dark" data-act="cc-pay" data-id="${c.id}">${ic('check')}Log payment</button>
+      <span class="grow"></span>
+      <button class="icon-btn sm" title="Update what you owe (new purchases, interest)" data-act="cc-bal" data-id="${c.id}">${ic('dollar')}</button>
+      <button class="icon-btn sm" title="Card history" data-act="cc-hist" data-id="${c.id}">${ic('history')}</button>
+      <button class="icon-btn sm" title="Edit card" data-act="cc-edit" data-id="${c.id}">${ic('edit')}</button>
+    </div>
+  </article>`;
+}
+
+// ---- add / edit a card
+const ccModal = $('#ccModal'), ccForm = $('#ccForm');
+let ccEditing = null, ccColor = PALETTE[2];
+function drawCcSwatches() {
+  $('#ccSwatches').innerHTML = PALETTE.map(c => `<button type="button" class="sw${c === ccColor ? ' on' : ''}" data-color="${c}" style="background:${c}" aria-label="Colour ${c}" aria-pressed="${c === ccColor}"></button>`).join('');
+}
+function openCard(id = null) {
+  const c = id ? cardById(id) : null;
+  ccEditing = c?.id ?? null;
+  ccColor = c?.color ?? PALETTE[(2 + state.cards.length) % PALETTE.length];
+  $('#ccTitle').textContent = c ? 'Edit credit card' : 'Add credit card';
+  $('#ccDel').hidden = !c;
+  $('#ccError').hidden = true;
+  const f = ccForm.elements;
+  f.name.value = c?.name ?? ''; f.limit.value = c ? c.limit : ''; f.balance.value = c ? c.balance : '';
+  f.dueDay.value = c?.dueDay ?? ''; f.minPay.value = c?.minPay || ''; f.notes.value = c?.notes ?? '';
+  drawCcSwatches();
+  ccModal.showModal();
+  f.name.focus();
+}
+$('#ccSwatches').addEventListener('click', ev => {
+  const b = ev.target.closest('.sw'); if (!b) return;
+  ccColor = b.dataset.color; drawCcSwatches();
+  $(`.sw[data-color="${ccColor}"]`, $('#ccSwatches')).focus();
+});
+ccForm.addEventListener('submit', ev => {
+  ev.preventDefault();
+  const f = ccForm.elements, err = errorIn('#ccError');
+  const name = f.name.value.trim(), limit = parseFloat(f.limit.value), balance = f.balance.value.trim() === '' ? 0 : readAmt(f.balance); // below 0: the card owes you
+  const dueDay = parseInt(f.dueDay.value), minPay = f.minPay.value.trim() === '' ? 0 : parseFloat(f.minPay.value);
+  if (!name) return err('Give the card a name.');
+  if (state.cards.some(c => c.id !== ccEditing && c.name.toLowerCase() === name.toLowerCase())) return err(`There's already a card called "${name}".`);
+  const twin = state.lists.accounts.find(a => a.name.toLowerCase() === name.toLowerCase());
+  if (twin && (hasBal(twin) || ccEditing)) return err(`There's already an account called "${twin.name}" on the Accounts page.`);
+  if (!(limit >= 0) || f.limit.value.trim() === '') return err('Enter the credit limit (0 if it has none).');
+  if (!isFinite(balance)) return err('Enter what you owe now.');
+  if (!(dueDay >= 1 && dueDay <= 31)) return err('Enter the payment due day: a number from 1 to 31.');
+  if (!(minPay >= 0)) return err('The monthly payment must be 0 or more.');
+  const data = { name, limit: round2(limit), balance: round2(balance), dueDay, minPay: round2(minPay), notes: f.notes.value.trim(), color: ccColor };
+  const c = ccEditing && cardById(ccEditing);
+  // bills and expenses paid with it follow its name
+  const old = c?.name;
+  if (old && old !== name) nameUsers().forEach(x => { if (x.account === old) x.account = name; });
+  let moved = null;
+  if (c) { moved = setOwed(c, data.balance, 'Edited card'); Object.assign(c, data); }
+  else state.cards.push({ id: uid(), ...data, created: toISO(today()), payments: [], updates: [] });
+  save(); ccModal.close(); render();
+  toast(moved ? `Saved · ${plusMoney(moved.amount)} owed, logged` : c ? 'Saved' : `Added ${name}`);
+});
+$('#ccDel').addEventListener('click', () => {
+  const c = cardById(ccEditing); if (!c) return;
+  const i = state.cards.indexOf(c);
+  state.cards.splice(i, 1);
+  // the payments still left your account, so keep them there as records
+  const kept = c.payments.filter(p => p.account).map(p => ({ key: `c${p.id}`, bill: '', iso: p.date, date: p.date, name: c.name, amount: p.amount, account: p.account, auto: true, est: false, card: true }));
+  state.pays.push(...kept);
+  save(); ccModal.close(); if (ccHistModal.open) ccHistModal.close(); render();
+  toast(`Deleted ${c.name}`, false, () => { state.cards.splice(i, 0, c); state.pays = state.pays.filter(p => !kept.includes(p)); save(); render(); });
+});
+
+// ---- log a payment / update the balance
+const ccPayModal = $('#ccPayModal'), ccPayForm = $('#ccPayForm');
+let ccPayCtx = null; // { id, mode: 'pay' | 'bal' }
+function openCardPay(id, mode) {
+  const c = cardById(id); if (!c) return;
+  ccPayCtx = { id, mode };
+  const pay = mode === 'pay', f = ccPayForm.elements;
+  $('#ccPayTitle').textContent = pay ? 'Log a payment' : 'Update what you owe';
+  $('#ccPayMsg').innerHTML = `<b>${esc(c.name)}</b> · owed now ${esc(ccOwedText(c.balance))}`;
+  $('#ccPayAmtLabel').textContent = pay ? 'Amount paid' : 'Owed right now';
+  $('#ccPayDateField').hidden = $('#ccPayAcctField').hidden = !pay;
+  f.note.placeholder = pay ? 'e.g. paid early' : 'e.g. new purchases, interest';
+  $('#ccPayError').hidden = true;
+  const quick = pay ? [c.minPay > 0 && c.minPay < c.balance ? ['Monthly', c.minPay] : null, c.balance > 0 ? ['Full balance', c.balance] : null].filter(Boolean) : [];
+  $('#ccQuick').innerHTML = quick.map(([l, v]) => `<button type="button" class="btn sm" data-v="${v}">${l} · ${esc(money(v))}</button>`).join('');
+  $('#ccQuick').hidden = !quick.length;
+  const want = ccStatus(c).left || c.minPay; // the rest of the monthly payment when part of it is paid
+  f.amount.value = pay ? (c.minPay > 0 ? Math.min(want, Math.max(c.balance, 0)) || want : '') : c.balance;
+  f.date.value = toISO(today()); f.note.value = '';
+  const from = ccLast(c)?.account || mainAcct()?.name || '';
+  f.account.innerHTML = acctOptions(from, false);
+  $('#ccPayGo').innerHTML = `${ic('check')}${pay ? 'Save payment' : 'Save'}`;
+  syncCcPay();
+  Controls.refresh(ccPayForm);
+  ccPayModal.showModal();
+  f.amount.focus(); f.amount.select();
+}
+function syncCcPay() {
+  const c = cardById(ccPayCtx?.id); if (!c) return;
+  const v = readAmt(ccPayForm.elements.amount), diff = round2(v - c.balance);
+  $('#ccPayHint').textContent = ccPayCtx.mode === 'pay' ? 'This comes off what you owe.'
+    : !isFinite(v) || !diff ? 'Check your card app or statement. Use this after new purchases or interest; payments you log lower it on their own.'
+    : `${money(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than before. It's logged as a ${plusMoney(diff)} change.`;
+}
+ccPayForm.addEventListener('input', syncCcPay);
+$('#ccQuick').addEventListener('click', ev => {
+  const b = ev.target.closest('[data-v]'); if (!b) return;
+  ccPayForm.elements.amount.value = b.dataset.v; ccPayForm.elements.amount.focus();
+});
+ccPayForm.addEventListener('submit', ev => {
+  ev.preventDefault();
+  const c = cardById(ccPayCtx.id), f = ccPayForm.elements, v = readAmt(f.amount);
+  const err = errorIn('#ccPayError');
+  if (!c) return ccPayModal.close();
+  if (ccPayCtx.mode === 'bal') {
+    if (!isFinite(v)) return err('Enter what you owe. Use a minus if the card owes you.');
+    const x = setOwed(c, v, f.note.value.trim());
+    save(); ccPayModal.close(); render();
+    if (!x) return toast(`${c.name} · no change`);
+    return toast(`${c.name} · ${plusMoney(x.amount)} logged`, false, () => { c.updates = c.updates.filter(y => y !== x); takeBack(c, x, x.amount); save(); render(); });
+  }
+  if (!(v > 0)) return err('Enter the amount you paid.');
+  if (!f.date.value) return err('Pick the date you paid.');
+  if (fromISO(f.date.value) > today()) return err("The payment date can't be in the future.");
+  const p = { id: uid(), date: f.date.value, amount: v, note: f.note.value.trim(), account: f.account.value, min: c.minPay, full: v >= c.balance };
+  c.payments.push(p);
+  c.balance = round2(c.balance - p.amount);
+  save(); ccPayModal.close(); render();
+  toast(`${c.name} · paid ${money(p.amount)}`, false, () => { c.payments = c.payments.filter(x => x !== p); takeBack(c, p, -p.amount); save(); render(); });
+});
+
+// ---- every payment on one card
+const ccHistModal = $('#ccHistModal');
+let ccHistId = null;
+function openCardHistory(id) { ccHistId = id; if (drawCardHistory()) { ccHistModal.showModal(); $('#ccHistBody').scrollTop = 0; } }
+function drawCardHistory() {
+  const c = cardById(ccHistId);
+  if (!c) { ccHistModal.close(); return false; }
+  const t = today(), list = c.payments.slice().sort(byNewest), ups = c.updates || [];
+  const log = [...list.map(p => ({ ...p, pay: true, amount: -p.amount })), ...ups].sort(byNewest);
+  const total = list.reduce((s, p) => s + p.amount, 0), year = ccPaidSince(c, new Date(t.getFullYear(), 0, 1));
+  const avg = list.length ? total / list.length : null, s = ccStatus(c);
+  const st = (l, v, sub = '') => `<div class="hist-stat"><div class="l">${l}</div><div class="v">${v}</div>${sub ? `<div class="s">${sub}</div>` : ''}</div>`;
+  $('#ccHistTitle').textContent = `${c.name} — history`;
+  $('#ccHistBody').innerHTML = `
+    <div class="hist-meta"><span class="pill">Due every ${esc(ordinal(c.dueDay))}</span>${ccTag(s)}<span class="cc-hist-owed">Owed <b>${esc(ccOwedText(c.balance))}</b>${c.limit > 0 ? ` of ${esc(money(c.limit))}` : ''}</span></div>
+    <div class="hist-stats">
+      ${st('Payments', String(list.length), list.length ? `since ${esc(fmtShort(fromISO(list[list.length - 1].date)))}` : 'none yet')}
+      ${st('Total paid', esc(money(total)), 'all time')}
+      ${st(`Paid in ${t.getFullYear()}`, esc(money(year)))}
+      ${st('Average payment', avg === null ? '—' : esc(money(avg)))}
+    </div>
+    ${log.length ? `<div class="table-wrap hist-table"><table class="tbl hist"><thead><tr><th>Date</th><th>What</th><th style="text-align:right">Owed</th><th style="text-align:right">Actions</th></tr></thead><tbody>${log.map(x => `<tr>
+      <td class="mono">${esc(fmtLong(fromISO(x.date)))}</td>
+      <td><b>${x.pay ? 'Payment' : x.amount > 0 ? 'Balance went up' : 'Balance went down'}</b>
+        <div class="nt">${esc((x.pay ? [x.account && `from ${x.account}`, x.note] : [`${money(x.was)} → ${money(x.balance)}`, x.note]).filter(Boolean).join(' · '))}</div></td>
+      <td class="mono" style="text-align:right"><span class="delta-in ${x.amount > 0 ? 'up' : 'down'}">${esc(plusMoney(x.amount))}</span></td>
+      <td><div class="row-actions">${x.pay ? `<button class="icon-btn sm" title="Delete this payment" data-act="cc-pay-del" data-id="${c.id}" data-p="${x.id}">${ic('trash')}</button>`
+        : `<button class="icon-btn sm" title="Remove this change" data-act="cc-upd-del" data-id="${c.id}" data-p="${x.id}">${ic('trash')}</button>`}</div></td></tr>`).join('')}</tbody></table></div>`
+      : `<p class="hint">Nothing logged yet. Payments, and changes you make to what you owe, show up here.</p>`}`;
+  return true;
+}
+const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+function deleteCardPayment(id, pid) {
+  const c = cardById(id), p = c?.payments.find(x => x.id === pid);
+  if (!p) return;
+  const i = c.payments.indexOf(p);
+  c.payments.splice(i, 1);
+  const putBack = takeBack(c, p, -p.amount);
+  save(); render();
+  toast(`Payment of ${money(p.amount)} deleted`, false, () => { c.payments.splice(i, 0, p); putBack(); save(); render(); });
+}
+function deleteCardUpdate(id, xid) {
+  const c = cardById(id), i = (c?.updates || []).findIndex(x => x.id === xid);
+  if (i < 0) return;
+  const [x] = c.updates.splice(i, 1);
+  const gone = x.amount, putBack = takeBack(c, x, x.amount);
+  save(); render();
+  toast(`${plusMoney(gone)} change removed`, false, () => { c.updates.splice(i, 0, x); putBack(); save(); render(); });
+}
+$('#ccHistEdit').addEventListener('click', () => openCard(ccHistId));
+$('#ccHistPay').addEventListener('click', () => openCardPay(ccHistId, 'pay'));
+
+// ---- desktop reminders (Windows notifications), once a day per card while it's due within 3 days or late.
+// They only appear while RECUR is open; the bell and Overview show the same list.
+const NOTIFY_KEY = 'recur.notified';
+const notifyOn = () => !!state.settings.notify && 'Notification' in window && Notification.permission === 'granted';
+function notifyCards() {
+  if (!notifyOn()) return;
+  let seen = {};
+  try { seen = JSON.parse(localStorage.getItem(NOTIFY_KEY)) || {}; } catch { /* reset */ }
+  const day = toISO(today());
+  for (const { c, s } of ccAlerts(3)) {
+    if (seen[c.id] === day) continue;
+    seen[c.id] = day;
+    const n = diffDays(today(), s.next);
+    const title = s.late ? `${c.name} payment is late` : `${c.name} payment due ${n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`}`;
+    const body = `${s.late ? `It was due ${fmtShort(s.late)}.` : `Due ${fmtShort(s.next)}.`}${c.minPay ? ` Planned payment ${money(c.minPay)}.` : ''} Owed ${money(Math.max(0, c.balance))}.`;
+    try {
+      const note = new Notification(title, { body, icon: 'icon.png', tag: `recur-${c.id}` });
+      note.onclick = () => { window.focus(); go('cards'); note.close(); };
+    } catch { /* blocked */ }
+  }
+  try { localStorage.setItem(NOTIFY_KEY, JSON.stringify(seen)); } catch { /* full */ }
+}
+async function toggleNotify() {
+  if (state.settings.notify) { state.settings.notify = false; save(); render(); return; }
+  if (!('Notification' in window)) return toast("This window can't show desktop notifications", true);
+  const r = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+  if (r !== 'granted') { render(); return toast('Notifications are blocked for RECUR in Edge', true); }
+  state.settings.notify = true; save(); render();
+  toast('Desktop reminders on');
+  notifyCards();
 }
 
 // ---------------------------------------------------------------- notes
@@ -1092,7 +2612,7 @@ function noteCard(n) {
   return `<section class="card note c${n.cols.length}" data-note="${n.id}">
     <div class="note-head" style="background:${n.color}">
       <input class="note-title" data-n="${n.id}" value="${esc(n.title)}" placeholder="Untitled note" maxlength="60" aria-label="Note title" autocomplete="off">
-      <span class="note-count">${n.rows.length} row${n.rows.length === 1 ? '' : 's'}</span>
+      <span class="note-count">${count(n.rows.length, 'row')}</span>
       <button class="icon-btn sm" data-act="note-menu" data-n="${n.id}" title="Note options" aria-label="Note options">${ic('more')}</button>
     </div>
     <div class="note-body"><table class="note-table">
@@ -1110,7 +2630,7 @@ function refreshNote(n) {
   const card = $(`.note[data-note="${n.id}"]`); if (!card) return;
   card.querySelector('tfoot')?.remove();
   card.querySelector('.note-table').insertAdjacentHTML('beforeend', noteFoot(n));
-  card.querySelector('.note-count').textContent = `${n.rows.length} row${n.rows.length === 1 ? '' : 's'}`;
+  card.querySelector('.note-count').textContent = count(n.rows.length, 'row');
 }
 
 function addNoteRow(n, focusCol = 0) {
@@ -1133,10 +2653,10 @@ function noteMenu(el) {
   const n = noteById(el.dataset.n); if (!n) return;
   const ci = noteCheckIdx(n), ticked = ci < 0 ? 0 : n.rows.filter(r => r.cells[ci] === '1').length;
   const items = [{ label: 'Edit title, colour & columns', icon: ic('columns'), run: () => openNote(n.id) }];
-  if (ci >= 0) items.push({ label: ticked ? `Remove ${ticked} ticked row${ticked === 1 ? '' : 's'}` : 'No ticked rows', icon: ic('eraser'), disabled: !ticked, run: () => {
+  if (ci >= 0) items.push({ label: ticked ? `Remove ${count(ticked, 'ticked row')}` : 'No ticked rows', icon: ic('eraser'), disabled: !ticked, run: () => {
     const before = n.rows.slice();
     n.rows = n.rows.filter(r => r.cells[ci] !== '1'); save(); render();
-    toast(`Removed ${ticked} ticked row${ticked === 1 ? '' : 's'}`, false, () => { n.rows = before; save(); render(); });
+    toast(`Removed ${count(ticked, 'ticked row')}`, false, () => { n.rows = before; save(); render(); });
   } });
   items.push({ label: 'Duplicate note', icon: ic('note'), run: () => {
     const i = state.notes.indexOf(n);
@@ -1287,20 +2807,25 @@ function viewSettings() {
       <div class="set-row"><div><div class="lbl">Currency</div><div class="hint">How amounts are shown.</div></div>
         <select class="select" id="sCurrency">${list.map(c => `<option ${c === cur ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
       <div class="set-row"><div><div class="lbl">"Due soon" window</div><div class="hint">Days ahead the bell and yellow tags warn you.</div></div>
-        <input class="select" id="sSoon" type="number" min="1" max="60" value="${state.settings.soonDays}"></div>
+        <input class="select" id="sSoon" aria-label="Due soon window, in days" type="number" min="1" max="60" value="${state.settings.soonDays}"></div>
+      <div class="set-row"><div><div class="lbl">Card reminders</div><div class="hint">A Windows notification when a credit card payment is due within 3 days or late. Shows while RECUR is open.</div></div>
+        <div class="switch-wrap"><span>${notifyOn() ? 'ON' : 'OFF'}</span>
+          <button class="switch" role="switch" aria-checked="${notifyOn()}" aria-label="Card reminders" data-act="notify"></button></div></div>
       ${updateRow()}
     </div>
     <div class="card">
       <div class="card-head"><h3>Your data</h3></div>
-      <div class="set-row"><div><div class="lbl">Export report</div><div class="hint">Excel spreadsheet or PDF report of your expenses and upcoming deductions.</div></div>
+      <div class="set-row"><div><div class="lbl">Export report</div><div class="hint">Excel spreadsheet or PDF report of your bills and upcoming deductions.</div></div>
         <button class="btn" data-act="export-report">${ic('download')}Excel / PDF</button></div>
       <div class="set-row"><div><div class="lbl">Back up</div><div class="hint">Save everything to a .json file you can keep or move to another PC.</div></div>
         <button class="btn" data-act="export">${ic('download')}Export</button></div>
-      <div class="set-row"><div><div class="lbl">Restore</div><div class="hint">Load a backup file. Replaces what's here now.</div></div>
+      <div class="set-row"><div><div class="lbl">Restore</div><div class="hint">Load a backup file. Replaces everything here now.</div></div>
         <button class="btn" data-act="import">${ic('upload')}Import</button></div>
+      ${localStorage.getItem(DAMAGED) !== null ? `<div class="set-row"><div><div class="lbl">Damaged data</div><div class="hint">RECUR couldn't read some of your saved data. Save the original to a file, so nothing in it is lost.</div></div>
+        <button class="btn" data-act="save-damaged">${ic('download')}Save file</button></div>` : ''}
       <div class="set-row"><div><div class="lbl">Sample data</div><div class="hint">Add a set of example bills to try things out.</div></div>
         <button class="btn" data-act="sample">${ic('sparkle')}Load</button></div>
-      <div class="set-row"><div><div class="lbl">Erase everything</div><div class="hint">Deletes all expenses from this computer. Export first if unsure.</div></div>
+      <div class="set-row"><div><div class="lbl">Erase everything</div><div class="hint">Deletes all your bills, expenses, earnings, accounts, credit cards, notes and categories from this computer. Export first if unsure.</div></div>
         <button class="btn danger" data-act="wipe">${ic('trash')}Erase</button></div>
     </div>
   </div>
@@ -1309,11 +2834,16 @@ function viewSettings() {
 
 // ---------------------------------------------------------------- bell + sidebar
 function renderBell() {
-  const t = today(), list = [...overdueAll(), ...unpaid(upcoming(t, addDays(t, state.settings.soonDays)))];
-  const c = $('#bellCount');
-  c.hidden = !list.length; c.textContent = list.length > 99 ? '99+' : list.length;
-  $('#bellPop').innerHTML = `<h4>Unpaid · next ${state.settings.soonDays} days</h4>` + (list.length
-    ? list.map(({ e, d }) => `<div class="pop-row"><div class="grow"><div class="nm">${esc(e.name)}</div><div class="sub">${esc(fmtLong(d))} · ${esc(amtText(e, d))}</div>
+  const t = today(), list = [...overdueAll(), ...unpaid(upcoming(t, addDays(t, state.settings.soonDays)))], cards = ccAlerts(), pays = plansWaiting();
+  const c = $('#bellCount'), n = list.length + cards.length + pays.length;
+  c.hidden = !n; c.textContent = n > 99 ? '99+' : n;
+  $('#bellPop').innerHTML = `<h4>Unpaid · next ${state.settings.soonDays} days</h4>` + (n
+    ? pays.map(({ e, d }) => `<div class="pop-row"><div class="grow"><div class="nm">${esc(e.name)}</div><div class="sub">${esc(fmtLong(d))} · +${esc(money(e.amount))}</div>
+        <div style="margin-top:4px">${dueTag(e, d)}<span class="pop-kind">${ic('cash')}Earning</span></div></div>${gotBtn(e, d, true)}</div>`).join('')
+      + cards.map(({ c, s }) => `<div class="pop-row"><div class="grow"><div class="nm">${esc(c.name)}</div>
+        <div class="sub">${esc(fmtLong(s.late || s.next))}${c.minPay ? ` · ${esc(money(c.minPay))}` : ''} · owed ${esc(money(Math.max(0, c.balance)))}</div>
+        <div style="margin-top:4px">${ccTag(s)}<span class="pop-kind">${ic('card')}Credit card</span></div></div><button class="pay-btn compact" data-act="cc-pay" data-id="${c.id}" title="Log a payment for ${esc(c.name)}">${ic('check')}</button></div>`).join('')
+      + list.map(({ e, d }) => `<div class="pop-row"><div class="grow"><div class="nm">${esc(e.name)}</div><div class="sub">${esc(fmtLong(d))} · ${esc(amtText(e, d))}</div>
         <div style="margin-top:4px">${dueTag(e, d)}</div></div>${payBtn(e, d, true)}</div>`).join('')
     : '<div class="empty-mini">Nothing left to pay. Relax.</div>');
 }
@@ -1322,7 +2852,7 @@ function renderNextUp() {
   // the whole card is a button: opens that expense's history (or the add form when there's nothing yet)
   $('#nextUp').innerHTML = n
     ? `<button type="button" class="nu-open" data-act="history" data-id="${esc(n.e.id)}" title="View ${esc(n.e.name)} history"><div class="k">Next up · ${whenLabel(n.d)}</div><div class="n">${esc(n.e.name)}</div><div class="d">${esc(amtText(n.e, n.d))} · ${fmtShort(n.d)}</div></button>`
-    : `<button type="button" class="nu-open" data-act="add" title="Add an expense"><div class="k">Next up</div><div class="n">Nothing yet</div><div class="d">Add an expense</div></button>`;
+    : `<button type="button" class="nu-open" data-act="add" title="Add a bill"><div class="k">Next up</div><div class="n">Nothing yet</div><div class="d">Add a bill</div></button>`;
 }
 
 // ---------------------------------------------------------------- modal
@@ -1331,8 +2861,8 @@ let editingId = null;
 
 function openForm(id = null) {
   editingId = id;
-  const e = id ? state.expenses.find(x => x.id === id) : null;
-  $('#modalTitle').textContent = e ? 'Edit expense' : 'Add expense';
+  const e = id ? billById(id) : null;
+  $('#modalTitle').textContent = e ? 'Edit bill' : 'Add bill';
   $('#delBtn').hidden = !e;
   $('#formHist').hidden = !e || histModal.open; // already showing it underneath
   $('#formError').hidden = true;
@@ -1356,22 +2886,31 @@ function openForm(id = null) {
   form.elements.name.focus();
 }
 
-// Category / Paid from dropdowns, fed by the Lists page, plus a "+ New…" shortcut
+// Category / Paid from dropdowns (Categories, Accounts and Credit cards pages), plus a "+ New…" shortcut
 const NEW = '__new__';
 function fillListSelect(kind, value) {
   const sel = kind === 'cat' ? form.category : form.account, k = LIST_KIND[kind];
   const names = state.lists[k.key].map(x => x.name);
   if (value && !names.includes(value)) names.push(value);
-  sel.innerHTML = (kind === 'acct' ? '<option value="">— None —</option>' : '')
-    + names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('')
+  sel.innerHTML = (kind === 'acct' ? acctOptions(value) : names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join(''))
     + `<option value="${NEW}">+ New ${k.one}…</option>`;
   sel.value = value;
   sel.dataset.prev = value;
+  if (kind === 'acct') syncMovePays();
   Controls.refresh(form);
+}
+// Another account picked for a bill that was already paid: was that a correction (move those payments too) or a switch?
+function syncMovePays() {
+  const e = billById(editingId), to = form.account.value;
+  const n = e && to !== e.account && to !== NEW ? state.pays.filter(p => p.bill === e.id && p.account === e.account).length : 0;
+  $('#movePays').hidden = !n;
+  if (!n) return;
+  $('#movePaysText').textContent = `Also move the ${n === 1 ? 'payment' : `${n} payments`} already made${e.account ? ` from ${e.account}` : ''} to ${to || 'no account'}`;
+  form.movePays.checked = !e.account || n === 1; // one payment is most likely a correction
 }
 for (const [kind, sel] of [['cat', form.category], ['acct', form.account]]) {
   sel.addEventListener('change', () => {
-    if (sel.value !== NEW) { sel.dataset.prev = sel.value; return; }
+    if (sel.value !== NEW) { sel.dataset.prev = sel.value; if (kind === 'acct') syncMovePays(); return; }
     fillListSelect(kind, sel.dataset.prev); // put the old choice back until the new one is saved
     openItem(kind, 'add', null, name => fillListSelect(kind, name));
   });
@@ -1379,30 +2918,38 @@ for (const [kind, sel] of [['cat', form.category], ['acct', form.account]]) {
 
 form.addEventListener('submit', ev => {
   ev.preventDefault();
-  const err = msg => { const p = $('#formError'); p.textContent = msg; p.hidden = false; };
-  const name = form.elements.name.value.trim(), amount = parseFloat(form.amount.value);
+  const err = errorIn('#formError');
+  const name = form.elements.name.value.trim(), amount = readAmt(form.amount);
+  if (editingId && !state.expenses.some(x => x.id === editingId)) return modal.close(); // deleted in another window
   if (!name) return err('Give it a name.');
   if (!(amount > 0)) return err(form.varies.checked ? 'Enter a typical amount (your best guess) greater than 0.' : 'Enter an amount greater than 0.');
   if (!form.start.value) return err('Pick a deduction date.');
   if (form.end.value && form.end.value < form.start.value) return err('End date is before the deduction date.');
   // when editing, only ask if the name was changed (an existing duplicate you kept on purpose stays quiet)
-  const renamed = !editingId || normName(state.expenses.find(x => x.id === editingId).name) !== normName(name);
+  const renamed = !editingId || normName(billById(editingId).name) !== normName(name);
   const dup = renamed && sameName(name)[0];
   if (dup && !dupOk) return askDuplicate(dup, !editingId);
   dupOk = false;
   const data = {
-    name, amount: Math.round(amount * 100) / 100, freq: form.freq.value, start: form.start.value, end: form.end.value || '',
+    name, amount, freq: form.freq.value, start: form.start.value, end: form.end.value || '',
     category: form.category.value || 'Other', account: form.account.value, autopay: form.autopay.checked, notes: form.notes.value.trim(),
     varies: form.varies.checked, autoEst: form.autoEst.checked,
   };
   if (editingId) {
-    const e = state.expenses.find(x => x.id === editingId);
+    const e = billById(editingId);
     // keep the old amount for deadlines already past, unless nothing has come due yet
-    if (e.amount !== data.amount && occurrencesBetween({ ...e, active: true }, fromISO(e.start), addDays(today(), -1)).length) {
+    if (e.amount !== data.amount && occurrencesBetween({ ...e, active: true }, firstDay(e), addDays(today(), -1)).length) {
       const log = Array.isArray(e.amountLog) ? e.amountLog : (e.amountLog = []), t = toISO(today());
       if (!log.some(x => x.to === t)) log.push({ to: t, amount: e.amount });
       log.sort((a, b) => (a.to < b.to ? -1 : 1));
     }
+    // autopay only covers the time it was on: what it paid stays paid, and what was overdue stays overdue
+    if (e.autopay && !data.autopay) {
+      for (const d of occurrencesBetween(e, firstDay(e), addDays(today(), -1))) if (!isMarkedPaid(e, d) && isPaid(e, d)) paidMap(e)[toISO(d)] = toISO(d);
+      e.autoFrom = '';
+    } else if (!e.autopay && data.autopay) e.autoFrom = toISO(today());
+    if (e.start !== data.start || e.freq !== data.freq) changeSchedule(e, data.start, data.freq);
+    if (!$('#movePays').hidden && form.movePays.checked) state.pays.forEach(p => { if (p.bill === e.id && p.account === e.account) p.account = data.account; });
     Object.assign(e, data);
   }
   else state.expenses.push({ id: uid(), active: true, created: toISO(today()), ...data });
@@ -1436,7 +2983,7 @@ $('#dupHint').addEventListener('click', ev => { const b = ev.target.closest('[da
 const dupModal = $('#dupModal');
 let dupOk = false; // the user said "add anyway" for this save
 function askDuplicate(dup, adding) {
-  $('#dupMsg').innerHTML = `You already have an expense called <b>${esc(dup.name)}</b> — ${esc(expMeta(dup))}${nextDue(dup) ? `, next on ${esc(fmtLong(nextDue(dup)))}` : ''}.<br><br>${adding ? 'Add another one with the same name anyway?' : 'Save this one with the same name anyway?'}`;
+  $('#dupMsg').innerHTML = `You already have a bill called <b>${esc(dup.name)}</b> — ${esc(expMeta(dup))}${nextDue(dup) ? `, next on ${esc(fmtLong(nextDue(dup)))}` : ''}.<br><br>${adding ? 'Add another one with the same name anyway?' : 'Save this one with the same name anyway?'}`;
   $('#dupGo').innerHTML = `${ic('check')}${adding ? 'Add anyway' : 'Save anyway'}`;
   $('#dupOpen').dataset.id = dup.id;
   dupModal.showModal();
@@ -1446,7 +2993,7 @@ $('#dupGo').addEventListener('click', () => { dupModal.close(); dupOk = true; fo
 $('#dupOpen').addEventListener('click', ev => openExisting(ev.currentTarget.dataset.id));
 
 $('#formHist').addEventListener('click', () => { const id = editingId; modal.close(); openHistory(id); });
-$('#delBtn').addEventListener('click', () => { if (editingId && removeExpense(editingId)) modal.close(); });
+$('#delBtn').addEventListener('click', () => { if (editingId) askDelete(editingId); });
 // Tock peeks over the top edge of each modal, waves, then idles (layout: .tock-peek in app.css).
 // The svg's bottom edge is the modal's top edge and clips what's below it, so he rises from behind the modal.
 // All motion is SMIL (<animate>/<animateTransform>) so it's redrawn as vectors every frame: CSS-animated svg
@@ -1471,30 +3018,30 @@ const TOCK_PEEK = `<svg class="tock-peek" viewBox="-12 20 224 130" width="269" h
             values="${[200, 0, -14, 10, -14, 10, -4, 200, 200].map(a => `${r(a)} ${sh}`).join(';')}"
             keyTimes="0;.06;.09;.12;.15;.18;.21;.28;1" keySplines="${SPL(8)}"/>
           <g fill="none" stroke-linecap="round">${LIMB(`M${x(136)} 132 C${x(152)} 134 ${x(164)} 128 ${x(170)} 116`)}</g>
-          <circle cx="${x(172)}" cy="109" r="7.5" fill="#F8F5EF" stroke="#1D1D1B" stroke-width="3"/>        </g>`; }).join('')}
+          <circle cx="${x(172)}" cy="109" r="7.5" fill="#FFFFFF" stroke="#1A1A1A" stroke-width="3"/>        </g>`; }).join('')}
         <g>
           <g transform="translate(100 128) scale(.55) translate(-150 -150)">
-            <g transform="translate(104 78) rotate(-32)"><path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#EAC119" stroke="#1D1D1B" stroke-width="6" stroke-linejoin="round"/><rect x="-30" y="11" width="60" height="8" rx="4" fill="#EAC119" stroke="#1D1D1B" stroke-width="6"/></g>
-            <g transform="translate(196 78) rotate(32)"><path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#EAC119" stroke="#1D1D1B" stroke-width="6" stroke-linejoin="round"/><rect x="-30" y="11" width="60" height="8" rx="4" fill="#EAC119" stroke="#1D1D1B" stroke-width="6"/></g>
-            <circle cx="158" cy="158" r="74" fill="#1D1D1B"/>
-            <circle cx="150" cy="150" r="74" fill="#ED773C" stroke="#1D1D1B" stroke-width="7"/>
-            <circle cx="150" cy="152" r="54" fill="#F8F5EF" stroke="#1D1D1B" stroke-width="6"/>
-            <g stroke="#1D1D1B" stroke-width="6" stroke-linecap="round"><path d="M150 104v8M150 192v8M102 152h8M190 152h8"/></g>
-            <ellipse cx="121" cy="166" rx="8" ry="5" fill="#EAA7C7"/><ellipse cx="179" cy="166" rx="8" ry="5" fill="#EAA7C7"/>
+            <g transform="translate(104 78) rotate(-32)"><path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#FFC93C" stroke="#1A1A1A" stroke-width="6" stroke-linejoin="round"/><rect x="-30" y="11" width="60" height="8" rx="4" fill="#FFC93C" stroke="#1A1A1A" stroke-width="6"/></g>
+            <g transform="translate(196 78) rotate(32)"><path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#FFC93C" stroke="#1A1A1A" stroke-width="6" stroke-linejoin="round"/><rect x="-30" y="11" width="60" height="8" rx="4" fill="#FFC93C" stroke="#1A1A1A" stroke-width="6"/></g>
+            <circle cx="158" cy="158" r="74" fill="#1A1A1A"/>
+            <circle cx="150" cy="150" r="74" fill="#D92D35" stroke="#1A1A1A" stroke-width="7"/>
+            <circle cx="150" cy="152" r="54" fill="#FFFFFF" stroke="#1A1A1A" stroke-width="6"/>
+            <g stroke="#1A1A1A" stroke-width="6" stroke-linecap="round"><path d="M150 104v8M150 192v8M102 152h8M190 152h8"/></g>
+            <circle cx="121" cy="166" r="7" fill="#FF9FD2"/><circle cx="179" cy="166" r="7" fill="#FF9FD2"/>
             <!-- face 1: eyes open, small smile; glances at the form and blinks -->
             <g opacity="1"><animate attributeName="opacity" ${LOOP} values="1;1;0;0;1;1" keyTimes="0;.04;.06;.25;.27;1"/>
               <g><animateTransform attributeName="transform" type="translate" ${LOOP} calcMode="spline"
                   values="0 0;0 0;-6 5;-6 5;0 0;0 0" keyTimes="0;.36;.40;.52;.56;1" keySplines="${SPL(5)}"/>
                 <g transform="translate(150 148)"><g><animateTransform attributeName="transform" type="scale" ${LOOP}
                     values="1 1;1 1;1 .1;1 1;1 1" keyTimes="0;.62;.64;.66;1"/>
-                  <g transform="translate(-150 -148)"><ellipse cx="134" cy="148" rx="7" ry="9.5" fill="#1D1D1B"/><ellipse cx="166" cy="148" rx="7" ry="9.5" fill="#1D1D1B"/>
-                    <circle cx="136.5" cy="144.5" r="2.6" fill="#F8F5EF"/><circle cx="168.5" cy="144.5" r="2.6" fill="#F8F5EF"/></g></g></g></g>
-              <path d="M138 167 Q150 178 162 167" fill="none" stroke="#1D1D1B" stroke-width="6" stroke-linecap="round"/></g>
+                  <g transform="translate(-150 -148)"><circle cx="134" cy="148" r="8.5" fill="#1A1A1A"/><circle cx="134" cy="144" r="2.9" fill="#FFFFFF"/><circle cx="166" cy="148" r="8.5" fill="#1A1A1A"/><circle cx="166" cy="144" r="2.9" fill="#FFFFFF"/>
+                    </g></g></g></g>
+              <path d="M138 167 Q150 178 162 167" fill="none" stroke="#1A1A1A" stroke-width="6" stroke-linecap="round"/></g>
             <!-- face 2: closed happy eyes, big grin, while waving -->
             <g opacity="0"><animate attributeName="opacity" ${LOOP} values="0;0;1;1;0;0" keyTimes="0;.04;.06;.25;.27;1"/>
-              <g stroke="#1D1D1B" stroke-width="6" stroke-linecap="round" fill="none"><path d="M126 152 Q134 142 142 152"/><path d="M158 152 Q166 142 174 152"/></g>
-              <path d="M134 162 Q150 192 166 162 Z" fill="#1D1D1B" stroke="#1D1D1B" stroke-width="3" stroke-linejoin="round"/>
-              <path d="M142 174 Q150 168 158 174 Q150 184 142 174Z" fill="#EAA7C7"/></g>
+              <g stroke="#1A1A1A" stroke-width="6" stroke-linecap="round" fill="none"><path d="M126 152 Q134 142 142 152"/><path d="M158 152 Q166 142 174 152"/></g>
+              <path d="M134 162 Q150 192 166 162 Z" fill="#1A1A1A" stroke="#1A1A1A" stroke-width="3" stroke-linejoin="round"/>
+              <path d="M142 174 Q150 168 158 174 Q150 184 142 174Z" fill="#FF9FD2"/></g>
           </g>
         </g>
       </g>
@@ -1561,58 +3108,107 @@ form.varies.addEventListener('change', syncVaries);
 
 // ---------------------------------------------------------------- real amount of one bill
 const amtModal = $('#amtModal'), amtForm = $('#amtForm');
-let amtCtx = null; // { e, iso, mode: 'pay' | 'set' }
+let amtCtx = null; // { id, iso, mode: 'pay' | 'set', when: ask which day it was paid }
+const amtBill = () => billById(amtCtx?.id);
 
 const setAmtBtn = (e, d) => `<button class="icon-btn sm${isEstimate(e, d) ? ' est-btn' : ''}" data-act="set-amt" data-id="${e.id}" data-date="${toISO(d)}"
   title="${isEstimate(e, d) ? 'Set the real amount for this bill' : `Change this bill's amount (${esc(money(amtFor(e, d)))})`}" aria-label="Set amount for ${esc(fmtLong(d))}">${ic('dollar')}</button>`;
 
 function openAmount(e, iso, mode) {
-  const d = fromISO(iso), real = actualOf(e, d), est = estimateOf(e);
-  amtCtx = { e, iso, mode };
-  $('#amtTitle').textContent = mode === 'pay' ? 'How much was it?' : 'Set bill amount';
+  const d = fromISO(iso), real = actualOf(e, d), est = estimateOf(e), when = mode === 'pay' && d < today();
+  amtCtx = { id: e.id, iso, mode, when };
+  $('#amtTitle').textContent = !e.varies ? 'When did you pay it?' : mode === 'pay' ? 'How much was it?' : 'Set bill amount';
+  $('#amtField').hidden = !e.varies; $('#amtDateField').hidden = !when;
+  amtForm.date.value = toISO(today());
+  syncAmtDate(true);
   $('#amtMsg').innerHTML = `<b>${esc(e.name)}</b> · ${esc(fmtLong(d))}`;
   $('#amtHint').textContent = `Estimate: ${money(est)}${e.autoEst && Object.keys(actualMap(e)).length ? ' (average of your last real amounts)' : ''}. Press Enter to ${real === null ? 'use it' : 'keep this amount'}.`;
   $('#amtError').hidden = true;
   amtForm.amount.value = (real ?? est).toFixed(2);
-  $('#amtGo').innerHTML = mode === 'pay' ? `${ic('check')}Save &amp; mark paid` : `${ic('check')}Save amount`;
+  $('#amtGo').innerHTML = mode === 'pay' ? `${ic('check')}${e.varies ? 'Save &amp; mark paid' : 'Mark paid'}` : `${ic('check')}Save amount`;
   $('#amtClear').hidden = mode === 'pay' || real === null;
+  Controls.refresh(amtForm);
   amtModal.showModal();
-  amtForm.amount.focus(); amtForm.amount.select();
+  if (e.varies) { amtForm.amount.focus(); amtForm.amount.select(); } else $('#amtGo').focus();
 }
+// Paid a while ago but ticked now: say what that does to the account. On the very day its balance was set
+// it could have been before or after, so ask.
+function syncAmtDate(reset) {
+  const e = amtBill(); if (!e) return;
+  const a = state.lists.accounts.find(x => x.name === e.account && hasBal(x)), last = a && sortedChecks(a).pop();
+  const on = amtForm.date.value || toISO(today()), same = amtCtx.when && !!last && !last.eod && on === last.date;
+  $('#amtSeenField').hidden = !same;
+  if (reset) amtForm.seen.checked = same && on < toISO(today());
+  $('#amtSeenText').textContent = last ? `It was already out when I set ${a.name} to ${money(last.balance)} that day` : '';
+  $('#amtDateHint').textContent = !last ? '' : on < last.date || (last.eod && on === last.date) || (same && amtForm.seen.checked)
+    ? `Already in the ${money(last.balance)} you set for ${a.name} on ${fmtShort(fromISO(last.date))}, so it won't come off again.` : `Comes off ${a.name}.`;
+}
+amtForm.addEventListener('change', ev => syncAmtDate(ev.target.name === 'date'));
 amtForm.addEventListener('submit', ev => {
   ev.preventDefault();
-  const v = parseFloat(amtForm.amount.value);
-  if (!(v >= 0) || amtForm.amount.value.trim() === '') { $('#amtError').textContent = 'Enter the amount (0 or more).'; $('#amtError').hidden = false; return; }
-  const { e, iso, mode } = amtCtx, m = actualMap(e), before = m[iso], wasPaid = !!paidMap(e)[iso];
-  m[iso] = round2(v);
-  if (mode === 'pay') paidMap(e)[iso] = toISO(today());
+  const e = amtBill(), v = readAmt(amtForm.amount), { iso, mode, when } = amtCtx, err = errorIn('#amtError');
+  if (!e) return amtModal.close();
+  if (e.varies && !(v >= 0)) return err('Enter the amount (0 or more).');
+  const on = when ? amtForm.date.value : toISO(today());
+  if (!isISO(on)) return err('Pick the day you paid it.');
+  if (on > toISO(today())) return err("The date can't be in the future.");
+  const m = actualMap(e), before = m[iso], wasPaid = !!paidMap(e)[iso];
+  if (e.varies) m[iso] = v;
+  let seen = null;
+  if (mode === 'pay') {
+    paidMap(e)[iso] = on;
+    if (!$('#amtSeenField').hidden && amtForm.seen.checked) { seen = sortedChecks(state.lists.accounts.find(a => a.name === e.account)).pop(); seen.seen.push(payKey(e, iso)); }
+  }
   save(); amtModal.close(); render();
-  toast(mode === 'pay' ? `${e.name} · ${fmtShort(fromISO(iso))} paid · ${money(m[iso])}` : `${e.name} · ${fmtShort(fromISO(iso))} set to ${money(m[iso])}`, false, () => {
+  const amt = money(amtFor(e, fromISO(iso)));
+  toast(mode === 'pay' ? `${e.name} · ${fmtShort(fromISO(iso))} paid · ${amt}` : `${e.name} · ${fmtShort(fromISO(iso))} set to ${amt}`, false, () => {
     if (before === undefined) delete m[iso]; else m[iso] = before;
     if (mode === 'pay' && !wasPaid) delete paidMap(e)[iso];
+    if (seen) seen.seen = seen.seen.filter(k => k !== payKey(e, iso));
     save(); render();
   });
 });
 $('#amtClear').addEventListener('click', () => {
-  const { e, iso } = amtCtx, m = actualMap(e), before = m[iso];
+  const e = amtBill(), { iso } = amtCtx;
+  if (!e) return amtModal.close();
+  const m = actualMap(e), before = m[iso];
   delete m[iso];
   save(); amtModal.close(); render();
   toast(`${e.name} · ${fmtShort(fromISO(iso))} back to estimate`, false, () => { m[iso] = before; save(); render(); });
 });
-// marking a varying bill paid asks for the real amount first; un-marking just un-marks
+// marking a varying bill paid asks for the real amount first, and a late one asks which day; un-marking just un-marks
 function payOrAsk(id, iso) {
-  const e = state.expenses.find(x => x.id === id);
-  if (e?.varies && !paidMap(e)[iso]) openAmount(e, iso, 'pay');
+  const e = billById(id);
+  if (e && !paidMap(e)[iso] && (e.varies || fromISO(iso) < today())) openAmount(e, iso, 'pay');
   else togglePaid(id, iso);
 }
 
-function removeExpense(id) {
-  const e = state.expenses.find(x => x.id === id);
-  if (!e || !confirm(`Delete "${e.name}"? This can't be undone.`)) return false;
-  state.expenses = state.expenses.filter(x => x.id !== id);
-  save(); render(); toast(`Deleted ${e.name}`);
-  return true;
+// ---- delete a bill. What it already cost can stay: the bill moves to state.gone, which only the monthly totals read.
+const delModal = $('#delModal');
+let delId = null;
+const everPaid = e => occurrencesBetween(e, firstDay(e), addDays(today(), 400)).filter(d => isPaid(e, d));
+function askDelete(id) {
+  const e = billById(id); if (!e) return;
+  delId = id;
+  const n = everPaid(e).length;
+  $('#delMsg').innerHTML = `Delete <b>${esc(e.name)}</b>? ${n ? `It was paid ${count(n, 'time')}.` : "It hasn't been paid yet."}`;
+  $('#delKeepField').hidden = !n;
+  $('#delKeep').checked = true;
+  delModal.showModal();
+  $('#delGo').focus();
 }
+$('#delGo').addEventListener('click', () => {
+  const i = state.expenses.findIndex(x => x.id === delId), e = state.expenses[i];
+  delModal.close();
+  if (!e) return;
+  const keep = $('#delKeep').checked && everPaid(e).length > 0, dropped = $('#delKeep').checked ? [] : state.pays.filter(p => p.bill === e.id);
+  const old = { ...e, active: false, pauses: [...(e.pauses || []), ...(e.active ? [{ from: toISO(today()), to: '' }] : [])] };
+  state.expenses.splice(i, 1);
+  if (keep) state.gone.push(old);
+  state.pays = state.pays.filter(p => !dropped.includes(p));
+  save(); if (modal.open) modal.close(); render();
+  toast(`Deleted ${e.name}`, false, () => { state.expenses.splice(i, 0, e); state.gone = state.gone.filter(x => x !== old); state.pays.push(...dropped); save(); render(); });
+});
 
 // ---------------------------------------------------------------- export (Excel / PDF)
 const exportModal = $('#exportModal'), exportForm = $('#exportForm');
@@ -1627,22 +3223,22 @@ function exportList() {
 function updateExportHint() {
   const list = exportList(), months = +exportForm.elements.months.value;
   const n = Exporter.countSchedule(list, months);
-  const what = `<b>${list.length}</b> expense${list.length === 1 ? '' : 's'} and <b>${n}</b> upcoming deduction${n === 1 ? '' : 's'}.`;
-  $('#exportHint').innerHTML = !list.length ? 'No expenses match — pick a different option.'
+  const what = `<b>${list.length}</b> bill${list.length === 1 ? '' : 's'} and <b>${n}</b> upcoming deduction${n === 1 ? '' : 's'}.`;
+  $('#exportHint').innerHTML = !list.length ? 'No bills match — pick a different option.'
     : exportFmt() === 'xlsx'
       ? `${what} Saves an .xlsx file to your Downloads folder. It opens in Excel, Google Sheets or LibreOffice.`
       : `${what} A print window opens — set the printer to <b>Save as PDF</b>, then click Save.`;
   $('#exportGo').disabled = !list.length;
 }
 function openExport() {
-  if (!state.expenses.length) return toast('Add an expense first', true);
+  if (!state.expenses.length) return toast('Add a bill first', true);
   const s = exportForm.elements.scope, active = state.expenses.filter(e => e.active && !isEnded(e)).length;
-  s.options[0].text = `All expenses (${state.expenses.length})`;
+  s.options[0].text = `All bills (${state.expenses.length})`;
   s.options[1].text = `Active only (${active})`;
   s.options[2].text = hasFilters() ? `Matching list filters (${filteredExpenses().length})` : 'Matching list filters (none set)';
   s.options[2].disabled = !hasFilters();
   if (s.value === 'filtered' && !hasFilters()) s.value = 'all';
-  if (ui.view === 'expenses' && hasFilters()) s.value = 'filtered';
+  if (ui.view === 'expenses' && ui.exView !== 'calendar' && hasFilters()) s.value = 'filtered';
   Controls.refresh(exportForm);
   updateExportHint();
   exportModal.showModal();
@@ -1659,11 +3255,14 @@ exportForm.addEventListener('submit', ev => {
 });
 
 // ---------------------------------------------------------------- data in/out
+function downloadFile(blob, filename) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: filename });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
 function exportData() {
   const blob = new Blob([JSON.stringify({ app: 'RECUR', version: 1, exported: new Date().toISOString(), ...state }, null, 2)], { type: 'application/json' });
-  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `recur-backup-${toISO(today())}.json` });
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  downloadFile(blob, `recur-backup-${toISO(today())}.json`);
   toast('Backup saved to Downloads');
 }
 $('#importFile').addEventListener('change', async ev => {
@@ -1672,27 +3271,24 @@ $('#importFile').addEventListener('change', async ev => {
   try {
     const d = JSON.parse(await file.text());
     if (!Array.isArray(d.expenses)) throw new Error('no expenses list');
-    const iso = /^\d{4}-\d{2}-\d{2}$/;
-    const clean = d.expenses.filter(e => e && e.name && +e.amount > 0 && FREQS[e.freq] && iso.test(e.start)).map(e => ({
-      id: String(e.id || uid()), name: String(e.name).slice(0, 60), amount: +e.amount, freq: e.freq, start: e.start,
-      end: iso.test(e.end || '') ? e.end : '', category: String(e.category || 'Other'), account: String(e.account || ''),
-      autopay: !!e.autopay, notes: String(e.notes || ''), active: e.active !== false, created: e.created || toISO(today()),
-      varies: !!e.varies, autoEst: !!e.autoEst,
-      amountLog: (Array.isArray(e.amountLog) ? e.amountLog : []).filter(x => x && iso.test(x.to) && +x.amount > 0).map(x => ({ to: x.to, amount: round2(+x.amount) })).sort((a, b) => (a.to < b.to ? -1 : 1)),
-      actual: Object.fromEntries(Object.entries(e.actual && typeof e.actual === 'object' ? e.actual : {}).filter(([k, v]) => iso.test(k) && +v >= 0).map(([k, v]) => [k, round2(+v)])),
-      paid: Object.fromEntries(Object.entries(e.paid && typeof e.paid === 'object' ? e.paid : {}).filter(([k]) => iso.test(k)).map(([k, v]) => [k, String(v)])),
-    }));
-    const nNotes = Array.isArray(d.notes) ? ` and ${d.notes.length} note(s)` : '';
-    if (!confirm(`Replace your current ${state.expenses.length} expense(s)${nNotes ? ` and ${state.notes.length} note(s)` : ''} with ${clean.length}${nNotes} from this backup?`)) return;
-    state.expenses = clean;
-    if (d.settings) state.settings = Object.assign(state.settings, d.settings);
-    if (d.lists) state.lists = cleanLists(d.lists);
-    if (Array.isArray(d.notes)) state.notes = cleanNotes(d.notes);
-    save(); applyTheme(); render(); toast(`Imported ${clean.length} expenses`);
+    // everything is replaced; a part the backup doesn't have (older versions had fewer) ends up empty
+    const next = normalize({ ...d, settings: { ...state.settings, ...(isObj(d.settings) ? d.settings : {}) } }), bad = badBills;
+    const skipped = bad ? `${count(bad, 'bill')} in the file couldn't be read` : '';
+    if (!confirm(`Replace everything in RECUR with this backup?\n\nHere now: ${contents(state)}\nIn the backup: ${contents(next)}${skipped ? `\n\n${skipped} and will be left out.` : ''}`)) return;
+    replaceAll(next, `Backup restored: ${count(next.expenses.length, 'bill')}${skipped ? ` · ${skipped}` : ''}`);
   } catch { toast("That file isn't a RECUR backup", true); }
 });
+const contents = s => [[s.expenses, 'bill'], [s.spend, 'expense'], [s.earn, 'earning'], ...(s.plans.length ? [[s.plans, 'repeating earning']] : []), [s.lists.accounts, 'account'], [s.cards, 'credit card'], [s.notes, 'note']]
+  .map(([l, w]) => count(l.length, w)).join(', ');
+function saveDamaged() {
+  const blob = new Blob([localStorage.getItem(DAMAGED) || ''], { type: 'application/json' });
+  downloadFile(blob, `recur-damaged-${toISO(today())}.json`);
+  toast('Saved to Downloads');
+}
 
 function loadSample() {
+  if (hasData() && !confirm("Add example bills, cards, expenses and earnings to what's already here?")) return;
+  const prev = structuredClone(state);
   const t = today(), y = t.getFullYear(), m = t.getMonth(), on = day => toISO(new Date(y, m, Math.min(day, daysInMonth(y, m))));
   const s = (name, amount, freq, start, category, autopay = true, account = 'Checking') =>
     ({ id: uid(), name, amount, freq, start, category, autopay, account, notes: '', end: '', active: true, created: toISO(t) });
@@ -1711,11 +3307,40 @@ function loadSample() {
     s('Online shopping membership', 139, 'yearly', toISO(addDays(t, 75)), 'Subscriptions', true, 'Visa ••4021'),
     s('Savings transfer', 200, 'biweekly', toISO(addDays(t, 3)), 'Savings'),
   );
-  save(); render(); toast('Sample data loaded');
+  // two cards: one due in a couple of days, one already paid this month
+  const lastMonth = toISO(new Date(y, m - 1, 1)), soonDay = addDays(t, 2).getDate();
+  const card = (name, color, limit, balance, dueDay, minPay, payments) => ({ id: uid(), name, color, limit, balance, dueDay, minPay, notes: '', created: lastMonth,
+    payments: payments.map(([daysAgo, amount]) => ({ id: uid(), date: toISO(addDays(t, -daysAgo)), amount, note: '' })) });
+  if (!state.cards.some(c => c.name === 'Visa ••4021')) state.cards.push(
+    card('Visa ••4021', PALETTE[2], 5000, 1840.5, soonDay, 150, [[33, 150], [63, 200]]),
+    card('Mastercard ••7730', PALETTE[1], 3000, 420, Math.max(1, t.getDate() - 1 || 1), 100, [[3, 300], [34, 100]]),
+  );
+  // a few purchases over the last two months
+  if (!state.spend.length) [[0, 'Coffee', 4.5, 'Other', ''], [1, 'Groceries', 86.2, 'Other', 'Checking'], [3, 'Bus pass top-up', 20, 'Transport', 'Checking'],
+    [6, 'Running shoes', 119.99, 'Health', 'Visa ••4021'], [9, 'Dinner out', 42.8, 'Other', 'Visa ••4021'], [16, 'Groceries', 74.35, 'Other', 'Checking'],
+    [22, 'Phone case', 18, 'Phone & Internet', 'Visa ••4021'], [30, 'Groceries', 91.1, 'Other', 'Checking'], [38, 'Movie tickets', 24, 'Subscriptions', ''],
+  ].forEach(([ago, item, amount, category, account]) => state.spend.push({ id: uid(), date: toISO(addDays(t, -ago)), item, amount, category, account, note: '' }));
+  // paychecks on the 1st and 15th of this month and last, plus a bit of side income
+  if (!state.earn.length) {
+    const pay = (mo, day) => toISO(new Date(y, m + mo, day));
+    [[pay(-1, 1), 'Paycheck', 1850, 'Salary'], [pay(-1, 15), 'Paycheck', 1850, 'Salary'], [pay(-1, 22), 'Logo design job', 300, 'Freelance'],
+      [pay(0, 1), 'Paycheck', 1850, 'Salary'], [pay(0, 15), 'Paycheck', 1850, 'Salary'], [pay(0, 6), 'Savings interest', 4.12, 'Interest']]
+      .filter(([d]) => d <= toISO(t))
+      .forEach(([date, source, amount, type]) => state.earn.push({ id: uid(), date, source, amount, type, account: 'Checking', note: '' }));
+  }
+  // and the next ones by themselves
+  if (!state.plans.length) for (const day of [1, 15]) state.plans.push({ id: uid(), name: 'Paycheck', amount: 1850, freq: 'monthly', start: toISO(new Date(y, t.getDate() < day ? m : m + 1, day)),
+    end: '', type: 'Salary', account: 'Checking', autopay: true, autoFrom: '', active: true, created: toISO(t), category: '', notes: '', pauses: [], paid: {} });
+  // a Checking account whose balance starts at the end of last month
+  let chk = state.lists.accounts.find(a => a.name === 'Checking');
+  if (!chk) state.lists.accounts.push(chk = { id: uid(), name: 'Checking' });
+  if (!hasBal(chk)) { addCheck(chk, 2400, toISO(new Date(y, m, 0))); if (!mainAcct()) setMain(chk, true); }
+  save(); render();
+  wholeUndo = toast('Sample data loaded', false, () => { state = prev; save(); render(); }, 15000);
 }
 
 // ---------------------------------------------------------------- toasts
-function toast(msg, warn = false, undo = null) {
+function toast(msg, warn = false, undo = null, ms = undo ? 5000 : 2600) {
   const el = document.createElement('div');
   el.className = `toast ${warn ? 'warn' : ''}`;
   el.append(msg);
@@ -1725,33 +3350,64 @@ function toast(msg, warn = false, undo = null) {
     el.append(b);
   }
   $('#toasts').appendChild(el);
-  setTimeout(() => el.remove(), undo ? 5000 : 2600);
+  setTimeout(() => el.remove(), ms);
+  return el;
 }
 
 // ---------------------------------------------------------------- events
-function go(view) { ui.view = view; render(); $('#view').scrollTop = 0; $('#bellPop').hidden = true; }
+function go(view) {
+  ui.q = ''; if (ui.searchFrom) { ui.exView = ui.searchFrom; ui.searchFrom = ''; } // a search ends when you go somewhere
+  if (view === 'calendar') { view = 'expenses'; ui.exView = 'calendar'; } // the calendar is a tab on the Bills page
+  ui.view = view; render(); $('#view').scrollTop = 0; showBell(false);
+}
+function showBell(on) { $('#bellPop').hidden = !on; $('#bellBtn').setAttribute('aria-expanded', on); }
 
 document.addEventListener('click', ev => {
   const nav = ev.target.closest('.nav-item');
   if (nav) return go(nav.dataset.view);
-  if (!ev.target.closest('.bell-wrap')) $('#bellPop').hidden = true;
+  if (!ev.target.closest('.bell-wrap')) showBell(false);
   const el = ev.target.closest('[data-act]');
   if (!el) return;
   const { act, id } = el.dataset;
   if (act === 'add') openForm();
   else if (act === 'edit') openForm(id);
-  else if (act === 'delete') removeExpense(id);
+  else if (act === 'delete') askDelete(id);
   else if (act === 'pay') payOrAsk(id, el.dataset.date);
-  else if (act === 'set-amt') { const e = state.expenses.find(x => x.id === id); if (e) openAmount(e, el.dataset.date, 'set'); }
+  else if (act === 'set-amt') { const e = billById(id); if (e) openAmount(e, el.dataset.date, 'set'); }
   else if (act === 'chip') chipMenu(el);
   else if (act === 'history') openHistory(id);
   else if (act === 'hist-all') { histCtx.all = true; drawHistory(); }
-  else if (act === 'toggle') {
-    const e = state.expenses.find(x => x.id === id); e.active = !e.active; save(); render();
-    toast(`${e.name} ${e.active ? 'resumed' : 'paused'}`);
-  }
+  else if (act === 'toggle') togglePause(id);
   else if (act === 'go') go(el.dataset.view);
-  else if (act === 'exview') { ui.exView = el.dataset.v; render(); }
+  else if (act === 'sp-edit') openSpend(id);
+  else if (act === 'sp-del') deleteSpend(id);
+  else if (act === 'sp-all') { spendUi.all = true; render(); }
+  else if (act === 'er-edit') openEarn(id);
+  else if (act === 'er-del') deleteEarn(id);
+  else if (act === 'er-all') { earnUi.all = true; render(); }
+  else if (act === 'pl-add') openPlan();
+  else if (act === 'pl-edit') openPlan(id);
+  else if (act === 'pl-menu') planMenu(el);
+  else if (act === 'pl-got') { showBell(false); openGot(id, el.dataset.date); }
+  else if (act === 'ac-add') openAcct(id || null);
+  else if (act === 'ac-edit') openAcct(id, true);
+  else if (act === 'ac-menu') acctMenu(el);
+  else if (act === 'ac-bal') openAcctBal(id);
+  else if (act === 'ac-hist') openAcctHist(id);
+  else if (act === 'ac-hist-all') { acHist.all = true; drawAcctHist(); }
+  else if (act === 'ac-check-del') deleteCheck(id, el.dataset.c);
+  else if (act === 'mv-add') openMove(id || null);
+  else if (act === 'mv-del') deleteMove(id);
+  else if (act === 'cc-add') openCard();
+  else if (act === 'cc-edit') openCard(id);
+  else if (act === 'cc-pay') { showBell(false); openCardPay(id, 'pay'); }
+  else if (act === 'cc-bal') openCardPay(id, 'bal');
+  else if (act === 'cc-hist') openCardHistory(id);
+  else if (act === 'cc-upd-del') deleteCardUpdate(id, el.dataset.p);
+  else if (act === 'cc-pay-del') deleteCardPayment(id, el.dataset.p);
+  else if (act === 'notify') toggleNotify();
+  else if (act === 'exview') { ui.exView = el.dataset.v; ui.searchFrom = ''; render(); }
+  else if (act === 'catview') { ui.catView = el.dataset.v; render(); }
   else if (act === 'cal') {
     const dir = +el.dataset.dir, m = ui.calMonth;
     ui.calMonth = dir === 0 ? new Date(today().getFullYear(), today().getMonth(), 1) : new Date(m.getFullYear(), m.getMonth() + dir, 1);
@@ -1787,23 +3443,33 @@ document.addEventListener('click', ev => {
   else if (act === 'upd-check') Updater.check(true, () => { if (ui.view === 'settings') render(); });
   else if (act === 'import') $('#importFile').click();
   else if (act === 'sample') loadSample();
+  else if (act === 'save-damaged') saveDamaged();
   else if (act === 'wipe') {
-    if (confirm('Erase ALL expenses from this computer? This cannot be undone.')) { state.expenses = []; save(); render(); toast('All data erased'); }
+    if (!confirm(`Erase everything from this computer?\n\nThis deletes ${contents(state)} and your own categories. Only your preferences (theme, currency, reminders) stay.`)) return;
+    for (const k of [DAILY, DAMAGED, NOTIFY_KEY]) localStorage.removeItem(k);
+    replaceAll(normalize({ settings: { ...state.settings, balance: '', balAcct: '' } }), 'All data erased');
   }
 });
 
-$('#bellBtn').addEventListener('click', () => { const p = $('#bellPop'); p.hidden = !p.hidden; });
+$('#bellBtn').addEventListener('click', () => showBell($('#bellPop').hidden));
 
 document.addEventListener('input', ev => {
   const t = ev.target;
   if (t.id === 'balInput') { state.settings.balance = t.value; save(); updateBalance(); }
   else if (t.id === 'listSearch') { ui.q = t.value; rerenderKeepFocus('listSearch'); }
-  else if (t.id === 'globalSearch') { ui.q = t.value; if (ui.view !== 'expenses') ui.view = 'expenses'; rerenderKeepFocus('globalSearch'); }
+  else if (t.id === 'globalSearch') {
+    // results show in All bills, which has every bill (paused ones and any month); clearing it goes back to the tab you were on
+    ui.q = t.value; ui.view = 'expenses';
+    if (ui.q.trim()) { ui.searchFrom ||= ui.exView; ui.exView = 'list'; ui.cat = ui.freq = ''; }
+    else if (ui.searchFrom) { ui.exView = ui.searchFrom; ui.searchFrom = ''; }
+    rerenderKeepFocus('globalSearch');
+  }
   else if (t.id === 'sSoon') { const v = Math.min(60, Math.max(1, parseInt(t.value) || 7)); state.settings.soonDays = v; save(); renderBell(); }
 });
 document.addEventListener('change', ev => {
   const t = ev.target;
   if (t.id === 'fCat') { ui.cat = t.value; render(); }
+  else if (t.id === 'balAcct') { state.settings.balAcct = t.value; save(); updateBalance(); }
   else if (t.id === 'fFreq') { ui.freq = t.value; render(); }
   else if (t.id === 'fSort') { ui.sort = t.value; render(); }
   else if (t.id === 'fStatus') { ui.status = t.value; render(); }
@@ -1818,9 +3484,11 @@ function rerenderKeepFocus(id) {
   again.focus(); again.setSelectionRange(pos, pos);
 }
 
+const isTyping = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
 document.addEventListener('keydown', ev => {
-  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
-  if (modal.open || exportModal.open || noteModal.open || itemModal.open || amtModal.open || histModal.open || dupModal.open || typing || Controls.isOpen()) return;
+  if ($$('dialog.modal').some(d => d.open) || Controls.isOpen()) return;
+  if (ev.key === 'Escape' && !$('#bellPop').hidden) { showBell(false); $('#bellBtn').focus(); return; }
+  if (isTyping() || ev.ctrlKey || ev.altKey || ev.metaKey) return; // Ctrl+N and the like belong to the browser
   if (ev.key === 'n' || ev.key === 'N') { ev.preventDefault(); openForm(); }
   else if (ev.key === '/') { ev.preventDefault(); $('#globalSearch').focus(); }
 });
@@ -1831,15 +3499,36 @@ hydrateIcons();
 Controls.enhance(form);
 Controls.enhance(exportForm);
 Controls.enhance(itemForm);
+Controls.enhance(ccPayForm);
+Controls.enhance(spendForm);
+Controls.enhance(earnForm);
+Controls.enhance(planForm);
+Controls.enhance(gotForm);
+Controls.enhance(acForm);
+Controls.enhance(abForm);
+Controls.enhance(mvForm);
+Controls.enhance(amtForm);
+// each dialog is announced by its title
+$$('dialog.modal').forEach(d => { const h = d.querySelector('.modal-head h2'); h.id ||= `${d.id}-title`; d.setAttribute('aria-labelledby', h.id); });
+document.addEventListener('submit', ev => { if (ev.target.id === 'spendAdd') addSpend(ev); else if (ev.target.id === 'earnAdd') addEarn(ev); });
 render();
+if (loadMsg) { save(); setTimeout(() => toast(loadMsg, true, null, 15000), 200); }
+else { if (planAdded.length) save(); keepDaily(); }
+tellPlans();
 // look for a newer RECUR on GitHub; re-render only when the banner or the Settings row would change
-const updCheck = () => Updater.check(false, () => { if (Updater.available() || ui.view === 'settings') render(); });
+const updCheck = () => Updater.check(false, () => { if ((Updater.available() || ui.view === 'settings') && !isTyping()) render(); });
 updCheck();
 setInterval(updCheck, 3600e3);
 {
-  const t = today(), soon = upcoming(t, addDays(t, 2));
+  const t = today(), soon = unpaid(upcoming(t, addDays(t, 2))), cc = ccAlerts(2);
   if (soon.length) setTimeout(() => toast(`${soon.length} deduction${soon.length > 1 ? 's' : ''} due within 3 days`, true), 400);
+  if (cc.length) setTimeout(() => toast(`${cc.length} credit card payment${cc.length > 1 ? 's' : ''} ${cc.some(x => x.s.late) ? 'late or ' : ''}due within 3 days`, true), 700);
+  notifyCards();
 }
-// re-render when the date rolls over while the app stays open
-let lastDay = toISO(today());
-setInterval(() => { const d = toISO(today()); if (d !== lastDay) { lastDay = d; if (!modal.open) render(); } }, 60000);
+// re-render when the date rolls over while the app stays open (and send that day's card reminders)
+let lastDay = toISO(today()), oldDay = false; // oldDay: the page still shows yesterday (you were busy in it)
+setInterval(() => {
+  const d = toISO(today());
+  if (d !== lastDay) { lastDay = d; oldDay = true; planAdded = []; adopt(); save(); tellPlans(); keepDaily(); notifyCards(); }
+  if (oldDay && !isTyping() && !$$('dialog.modal').some(x => x.open)) { oldDay = false; render(); }
+}, 60000);
