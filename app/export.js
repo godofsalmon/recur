@@ -287,7 +287,7 @@ const Exporter = (() => {
       b { font-weight: 700; }
       header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 11px; border-bottom: 2px solid #1A1A1A; }
       .brand { display: flex; align-items: center; gap: 10px; }
-      .logo { width: 32px; height: 34px; display: block; }
+      .logo { width: 38px; height: 33px; display: block; }
       h1 { margin: 0; font-size: 17px; font-weight: 800; line-height: 1.2; }
       .meta { text-align: right; font-size: 9.5px; color: #5F5F5F; }
       .stats { display: flex; align-items: flex-end; gap: 34px; padding: 13px 0 12px; }
@@ -336,7 +336,7 @@ const Exporter = (() => {
       .b { background: #A47BFF; } .x { background: #FF7A5C; }
       .yb i.lite, .yc.fut .yb i { opacity: .42; }
       tr.plan td { color: #5F5F5F; }
-      .neg { color: #B3202A; } .pos { color: #1F6B45; }
+      .neg { color: #B0353C; } .pos { color: #1F6B45; }
       .empty { color: #5F5F5F; }
       footer { margin-top: 12px; font-size: 9px; color: #5F5F5F; text-align: center; }
     </style></head><body>

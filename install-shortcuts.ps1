@@ -41,7 +41,7 @@ $bmp.Dispose()
 
 # wrap the PNG in an .ico container
 $bytes = [IO.File]::ReadAllBytes($png)
-$ico = Join-Path $root 'recur-tock-red.ico'   # new name whenever the icon changes, or Windows keeps showing its cached copy of the old one
+$ico = Join-Path $root 'recur-tock-soft.ico'   # new name whenever the icon changes, or Windows keeps showing its cached copy of the old one
 $fs = [IO.File]::Create($ico); $w = New-Object IO.BinaryWriter $fs
 $w.Write([UInt16]0); $w.Write([UInt16]1); $w.Write([UInt16]1)
 $w.Write([Byte]0); $w.Write([Byte]0); $w.Write([Byte]0); $w.Write([Byte]0)

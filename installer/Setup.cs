@@ -3,7 +3,7 @@
 // with the C# compiler that ships with Windows (.NET Framework 4), so nothing extra is needed.
 //
 // Installs per-user (no admin prompt) to %LOCALAPPDATA%\Programs\RECUR:
-//   app\..., uninstall.ps1, recur-tock-red.ico + shortcuts on the Desktop and in the Start menu
+//   app\..., uninstall.ps1, recur-tock-soft.ico + shortcuts on the Desktop and in the Start menu
 //   + an entry in Settings > Apps > Installed apps.
 // Your saved data lives in %LOCALAPPDATA%\RECUR (Edge profile) and is never touched by Setup.
 using System;
@@ -82,7 +82,7 @@ class SetupForm : Form {
     Font = new Font("Segoe UI", 9.75f);
     AutoScaleMode = AutoScaleMode.Dpi;
 
-    using (var s = Res("recur-tock-red.ico")) if (s != null) Icon = new Icon(s);
+    using (var s = Res("recur-tock-soft.ico")) if (s != null) Icon = new Icon(s);
 
     // Tock + title on the grey page, then everything else on one white card, with the buttons below it
     var logo = new PictureBox { Location = new Point(24, 14), Size = new Size(60, 60), SizeMode = PictureBoxSizeMode.Zoom };
@@ -199,8 +199,8 @@ class SetupForm : Form {
       tick("Copying " + Path.GetFileName(rel));
     }
 
-    string ico = Path.Combine(installDir, "recur-tock-red.ico");
-    using (var src = Res("recur-tock-red.ico")) using (var dst = File.Create(ico)) src.CopyTo(dst);
+    string ico = Path.Combine(installDir, "recur-tock-soft.ico");
+    using (var src = Res("recur-tock-soft.ico")) using (var dst = File.Create(ico)) src.CopyTo(dst);
     tick("Adding the icon");
 
     Directory.CreateDirectory(desktop); Directory.CreateDirectory(startMenu);
@@ -238,7 +238,7 @@ class SetupForm : Form {
   void RemoveOldCopy() {
     if (previousDir == null || !Directory.Exists(previousDir)) return;
     if (string.Equals(Path.GetFullPath(previousDir).TrimEnd('\\'), Path.GetFullPath(installDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;
-    var own = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "app", "uninstall.ps1", "recur-tock-red.ico", "recur-tock.ico", "recur.ico", "RECUR.lnk", "install-shortcuts.ps1", "Install RECUR.cmd", "HOW TO INSTALL.txt" };
+    var own = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "app", "uninstall.ps1", "recur-tock-soft.ico", "recur-tock-wide.ico", "recur-tock-red.ico", "recur-tock.ico", "recur.ico", "RECUR.lnk", "install-shortcuts.ps1", "Install RECUR.cmd", "HOW TO INSTALL.txt" };
     if (new DirectoryInfo(previousDir).EnumerateFileSystemInfos().All(f => own.Contains(f.Name)))
       try { Directory.Delete(previousDir, true); } catch { }
   }

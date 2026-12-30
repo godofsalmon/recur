@@ -4,76 +4,31 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>RECUR — Recurring Expense Tracker</title>
-  <link rel="icon" type="image/png" sizes="256x256" href="icon.png">
+  <!-- Edge keeps its first copy of this address, so change the ?v= whenever icon.png changes (the taskbar icon comes from the shortcut's .ico instead) -->
+<link rel="icon" type="image/png" sizes="256x256" href="icon.png?v=1.5.1-soft">
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <div class="app">
   <aside class="sidebar">
-    <div class="brand"><img class="logo" src="tock-head.svg" alt="">RECUR</div>
+    <div class="brand"><img class="logo" src="tock-head.svg" alt=""><span>RECUR <span class="ver" id="appVer"></span></span></div>
     <nav class="nav">
       <div class="nav-label">Tracker</div>
       <button class="nav-item" title="Overview" data-view="overview"><i data-ic="grid"></i>Overview</button>
       <button class="nav-item" title="Bills" data-view="expenses"><i data-ic="tag"></i>Bills</button>
       <button class="nav-item" title="Expenses" data-view="spending"><i data-ic="cart"></i>Expenses</button>
       <button class="nav-item" title="Earnings" data-view="earnings"><i data-ic="cash"></i>Earnings</button>
-      <button class="nav-item" title="Accounts" data-view="accounts"><i data-ic="wallet"></i>Accounts</button>
-      <button class="nav-item" title="Credit cards" data-view="cards"><i data-ic="card"></i>Credit cards</button>
       <button class="nav-item" title="Notes" data-view="notes"><i data-ic="note"></i>Notes</button>
+      <div class="nav-label">Accounts</div>
+      <button class="nav-item" title="Wallets" data-view="accounts"><i data-ic="wallet"></i>Wallets</button>
+      <button class="nav-item" title="Credit Cards" data-view="cards"><i data-ic="card"></i>Credit Cards</button>
       <div class="nav-label">Data</div>
       <button class="nav-item" title="Categories" data-view="lists"><i data-ic="list"></i>Categories</button>
       <button class="nav-item" title="Settings" data-view="settings"><i data-ic="sliders"></i>Settings</button>
     </nav>
     <div class="next-wrap">
-      <!-- Tock, the mascot, sitting on the Next up card's top edge: knees bent, legs hanging over the card, one arm waving and the other stretched out.
-           Drawn at 1 unit = 1px: the card's top edge is at y=80. -->
-      <svg class="tock" viewBox="0 0 96 120" width="96" height="120" role="img" aria-label="Tock the clock waving hello">
-        <!-- legs: thighs out to the left, shins down over the card (ink stroke + green on top for the outlined look) -->
-        <g class="leg leg-a" fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M53 75 Q41 76 41 88 V105" stroke="#1A1A1A" stroke-width="9"/><path d="M53 75 Q41 76 41 88 V105" stroke="#0F9150" stroke-width="4.5"/>
-          <ellipse cx="37" cy="109" rx="7" ry="4.2" fill="#1A1A1A"/>
-        </g>
-        <g class="leg leg-b" fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M67 77 Q56 78 56 90 V105" stroke="#1A1A1A" stroke-width="9"/><path d="M67 77 Q56 78 56 90 V105" stroke="#0F9150" stroke-width="4.5"/>
-          <ellipse cx="52" cy="109" rx="7" ry="4.2" fill="#1A1A1A"/>
-        </g>
-        <!-- resting arm: upper arm tucked under the head, forearm comes out from under its lower right -->
-        <g fill="none" stroke-linecap="round"><path d="M66 70 Q82 76 85 88" stroke="#1A1A1A" stroke-width="9"/><path d="M66 70 Q82 76 85 88" stroke="#0F9150" stroke-width="4.5"/></g>
-        <ellipse cx="86" cy="92" rx="6" ry="4.4" transform="rotate(80 86 92)" fill="#FFFFFF" stroke="#1A1A1A" stroke-width="2.2"/>
-        <!-- waving arm (animated in app.css): drawn before the head, so the shoulder sits under it -->
-        <g class="wave">
-          <g fill="none" stroke-linecap="round"><path d="M35 53 C28 51 23 45 22 38" stroke="#1A1A1A" stroke-width="9"/><path d="M35 53 C28 51 23 45 22 38" stroke="#0F9150" stroke-width="4.5"/></g>
-          <circle cx="21" cy="33" r="5.5" fill="#FFFFFF" stroke="#1A1A1A" stroke-width="2.2"/>
-        </g>
-        <!-- head and body: the standing Tock, scaled down -->
-        <g transform="translate(58 54) rotate(6) scale(.365) translate(-150 -150)">
-          <g transform="translate(104 78) rotate(-32)">
-            <path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#FFC93C" stroke="#1A1A1A" stroke-width="6" stroke-linejoin="round"/>
-            <rect x="-30" y="11" width="60" height="8" rx="4" fill="#FFC93C" stroke="#1A1A1A" stroke-width="6"/>
-          </g>
-          <g transform="translate(196 78) rotate(32)">
-            <path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#FFC93C" stroke="#1A1A1A" stroke-width="6" stroke-linejoin="round"/>
-            <rect x="-30" y="11" width="60" height="8" rx="4" fill="#FFC93C" stroke="#1A1A1A" stroke-width="6"/>
-          </g>
-          <circle cx="158" cy="158" r="74" fill="#1A1A1A"/>
-          <circle cx="150" cy="150" r="74" fill="#D92D35" stroke="#1A1A1A" stroke-width="7"/>
-          <circle cx="150" cy="152" r="54" fill="#FFFFFF" stroke="#1A1A1A" stroke-width="6"/>
-          <g stroke="#1A1A1A" stroke-width="6" stroke-linecap="round"><path d="M150 104v8M150 192v8M102 152h8M190 152h8"/></g>
-          <circle cx="121" cy="166" r="7" fill="#FF9FD2"/><circle cx="179" cy="166" r="7" fill="#FF9FD2"/>
-          <!-- face 1: eyes open, small smile (between waves) -->
-          <g class="face-open">
-            <g class="eyes"><circle cx="134" cy="148" r="8.5" fill="#1A1A1A"/><circle cx="134" cy="144" r="2.9" fill="#FFFFFF"/><circle cx="166" cy="148" r="8.5" fill="#1A1A1A"/><circle cx="166" cy="144" r="2.9" fill="#FFFFFF"/>
-              </g>
-            <path d="M138 167 Q150 178 162 167" fill="none" stroke="#1A1A1A" stroke-width="6" stroke-linecap="round"/>
-          </g>
-          <!-- face 2: happy closed eyes, big grin (while waving) -->
-          <g class="face-smile">
-            <g stroke="#1A1A1A" stroke-width="6" stroke-linecap="round" fill="none"><path d="M126 152 Q134 142 142 152"/><path d="M158 152 Q166 142 174 152"/></g>
-            <path d="M134 162 Q150 192 166 162 Z" fill="#1A1A1A" stroke="#1A1A1A" stroke-width="3" stroke-linejoin="round"/>
-            <path d="M142 174 Q150 168 158 174 Q150 184 142 174Z" fill="#FF9FD2"/>
-          </g>
-        </g>
-      </svg>
+      <!-- Tock, the mascot, sitting on the Next up card's top edge (drawn by tock.js) -->
+      <svg class="tock" viewBox="-155 62 277 372" width="100" height="134" role="img" aria-label="Tock the clock waving hello"></svg>
       <div class="next-up" id="nextUp"></div>
     </div>
   </aside>
@@ -102,9 +57,9 @@
       <div class="field full"><label>Format</label>
         <div class="fmt-grid">
           <label class="fmt"><input type="radio" name="fmt" value="xlsx" checked>
-            <span class="fmt-badge xls">XLSX</span><span><b>Excel spreadsheet</b><small>Bills, schedule &amp; summary sheets</small></span></label>
+            <span class="fmt-badge xls">XLSX</span><span><b>Excel Spreadsheet</b><small>Bills, schedule &amp; summary sheets</small></span></label>
           <label class="fmt"><input type="radio" name="fmt" value="pdf">
-            <span class="fmt-badge pdf">PDF</span><span><b>PDF report</b><small>Printable summary — save as PDF</small></span></label>
+            <span class="fmt-badge pdf">PDF</span><span><b>PDF Report</b><small>Printable summary — save as PDF</small></span></label>
         </div>
       </div>
       <div class="field"><label for="x-scope">Which bills</label>
@@ -149,13 +104,17 @@
       <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
     </div>
     <div class="modal-body">
-      <div class="field full" id="notePresetField"><label>Start from</label><div class="presets" id="notePresets"></div></div>
-      <div class="field full"><label for="n-title">Title</label><input id="n-title" name="title" maxlength="60" placeholder="e.g. Groceries, Trip budget, Wishlist" autocomplete="off"></div>
+      <div class="field full" id="notePresetField"><label id="nTypeLabel">Type</label><div class="presets" id="notePresets" role="group" aria-labelledby="nTypeLabel"></div></div>
+      <div class="note-prev">
+        <div class="note-head" id="notePrevHead"><input class="note-title" id="n-title" name="title" maxlength="60" placeholder="Give it a title" aria-label="Title" autocomplete="off"></div>
+        <div class="np-grid" id="notePrevGrid" aria-hidden="true"></div>
+      </div>
       <div class="field full"><label>Colour</label><div class="swatches" id="noteSwatches"></div></div>
-      <div class="field full"><label id="nColsLabel">Columns</label>
-        <div class="seg seg-sm" role="radiogroup" aria-labelledby="nColsLabel" id="noteCount"></div></div>
-      <div class="field full"><div class="col-edit" id="noteCols"></div>
-        <small id="noteColsHint">Amount columns get a total. Checkbox columns let you tick items off.</small></div>
+      <div class="field full">
+        <button type="button" class="up-more np-cols" id="noteColsBtn" aria-controls="noteColsEdit"><span class="np-lbl">Columns</span><b id="noteColsSum"></b><span id="noteColsAct"></span></button>
+        <div class="col-edit" id="noteColsEdit"><div id="noteCols"></div>
+          <div class="field-lbl"><button type="button" class="btn sm" id="noteColAdd"><i data-ic="plus"></i>Add column</button><span class="tip"><button type="button" class="tip-btn" aria-label="About columns" aria-describedby="n-cols-tip">?</button><span class="tip-box" role="tooltip" id="n-cols-tip">A note has 2 to 4 columns. Amount columns get a total. Checkbox columns let you tick items off.</span></span></div></div>
+        <small class="warn-text" id="noteColsWarn" role="status" hidden></small></div>
       <p class="form-error" id="noteError" hidden></p>
     </div>
     <div class="modal-foot">
@@ -168,7 +127,7 @@
 
 <dialog id="histModal" class="modal wide">
   <div class="modal-head">
-    <h2 id="histTitle">History</h2>
+    <div class="hist-ttl"><span class="hist-ic"></span><div><h2 id="histTitle"></h2><small>Bill History</small></div></div>
     <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
   </div>
   <div class="hist-body" id="histBody"></div>
@@ -225,7 +184,7 @@
   </div>
   <div class="modal-body">
     <p class="item-msg" id="delMsg"></p>
-    <div class="field full" id="delKeepField"><label class="check"><input type="checkbox" id="delKeep"> <span>Keep what it already cost in my monthly totals and account history</span></label>
+    <div class="field full" id="delKeepField"><label class="check"><input type="checkbox" id="delKeep"> <span>Keep what it already cost in my monthly totals and wallet history</span></label>
       <small>Untick this if the bill was a mistake.</small></div>
   </div>
   <div class="modal-foot">
@@ -296,10 +255,10 @@
       <div class="field full"><label for="r-src">Where from?</label><input id="r-src" name="source" maxlength="60" autocomplete="off" placeholder="e.g. Salary, Rent from tenant"></div>
       <div class="field"><label for="r-amount">Amount</label><input id="r-amount" name="amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00"></div>
       <div class="field"><label for="r-freq">Repeats</label><select id="r-freq" name="freq"></select></div>
-      <div class="field"><label for="r-start">Payday</label><input id="r-start" name="start" type="hidden" data-datepicker data-placeholder="Pick a date">
-        <small>The next one. Paid twice a month? Add one for each payday.</small></div>
-      <div class="field"><label for="r-end">End date <em>optional</em></label><input id="r-end" name="end" type="hidden" data-datepicker data-clearable data-placeholder="No end date">
-        <small>Leave empty if it never ends.</small></div>
+      <div class="field"><div class="field-lbl"><label for="r-start">Payday</label><span class="tip"><button type="button" class="tip-btn" aria-label="About Payday" aria-describedby="r-start-tip">?</button><span class="tip-box" role="tooltip" id="r-start-tip">The next one. Paid twice a month? Add one for each payday.</span></span></div>
+        <input id="r-start" name="start" type="hidden" data-datepicker data-placeholder="Pick a date"></div>
+      <div class="field"><div class="field-lbl"><label for="r-end">End date <em>optional</em></label><span class="tip"><button type="button" class="tip-btn" aria-label="About End date" aria-describedby="r-end-tip">?</button><span class="tip-box" role="tooltip" id="r-end-tip">Leave empty if it never ends.</span></span></div>
+        <input id="r-end" name="end" type="hidden" data-datepicker data-clearable data-placeholder="No end date"></div>
       <div class="field"><label for="r-type">Type</label><select id="r-type" name="type"></select></div>
       <div class="field"><label for="r-acct">Paid into <em>optional</em></label><select id="r-acct" name="account"></select></div>
       <div class="field full"><label class="check"><input type="checkbox" name="auto"> <span>Received automatically</span></label>
@@ -342,11 +301,11 @@
 <dialog id="acModal" class="modal small">
   <form id="acForm" novalidate>
     <div class="modal-head">
-      <h2 id="acTitle">Add account</h2>
+      <h2 id="acTitle">Add wallet</h2>
       <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
     </div>
     <div class="modal-body">
-      <div class="field full"><label for="ac-name">Account name</label><input id="ac-name" name="name" maxlength="40" autocomplete="off" placeholder="e.g. Savings, GCash, Cash"></div>
+      <div class="field full"><label for="ac-name">Wallet name</label><input id="ac-name" name="name" maxlength="40" autocomplete="off" placeholder="e.g. Savings, GCash, Cash"></div>
       <div class="field full ac-start" id="acStart">
         <div class="field"><label for="ac-balance">Balance</label><input id="ac-balance" name="balance" type="number" step="0.01" inputmode="decimal" placeholder="0.00"></div>
         <div class="field"><label for="ac-date">On</label><input id="ac-date" name="date" type="hidden" data-datepicker data-placeholder="Pick a date"></div>
@@ -415,12 +374,12 @@
 <!-- accounts: everything that changed one balance -->
 <dialog id="acHistModal" class="modal wide">
   <div class="modal-head">
-    <h2 id="acHistTitle">History</h2>
+    <div class="hist-ttl"><span class="hist-ic"></span><div><h2 id="acHistTitle"></h2><small>Wallet History</small></div></div>
     <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
   </div>
   <div class="hist-body" id="acHistBody"></div>
   <div class="modal-foot">
-    <button type="button" class="btn" id="acHistEdit"><i data-ic="edit"></i>Edit account</button>
+    <button type="button" class="btn" id="acHistEdit"><i data-ic="edit"></i>Edit wallet</button>
     <span class="grow"></span>
     <button type="button" class="btn" id="acHistBal"><i data-ic="dollar"></i>Update balance</button>
     <button type="button" class="btn dark" data-close>Done</button>
@@ -436,14 +395,14 @@
     </div>
     <div class="modal-body">
       <div class="field full"><label for="c-name">Card name</label><input id="c-name" name="name" maxlength="40" placeholder="e.g. Visa ••4021, BPI Gold" autocomplete="off"></div>
-      <div class="field"><label for="c-limit">Credit limit</label><input id="c-limit" name="limit" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00">
-        <small>The most you can owe on it.</small></div>
-      <div class="field"><label for="c-balance">Owed right now</label><input id="c-balance" name="balance" type="number" step="0.01" placeholder="0.00">
-        <small>From your card app or latest statement. Use a minus if the card owes you.</small></div>
-      <div class="field"><label for="c-due">Payment due day</label><input id="c-due" name="dueDay" type="number" min="1" max="31" step="1" placeholder="e.g. 15">
-        <small>Day of the month. 31 means the last day.</small></div>
-      <div class="field"><label for="c-min">Monthly payment <em>optional</em></label><input id="c-min" name="minPay" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00">
-        <small>What you plan to pay (or the minimum).</small></div>
+      <div class="field"><div class="field-lbl"><label for="c-limit">Credit limit</label><span class="tip"><button type="button" class="tip-btn" aria-label="About Credit limit" aria-describedby="c-limit-tip">?</button><span class="tip-box" role="tooltip" id="c-limit-tip">The most you can owe on it.</span></span></div>
+        <input id="c-limit" aria-describedby="c-limit-tip" name="limit" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00"></div>
+      <div class="field"><div class="field-lbl"><label for="c-balance">Owed right now</label><span class="tip"><button type="button" class="tip-btn" aria-label="About Owed right now" aria-describedby="c-balance-tip">?</button><span class="tip-box" role="tooltip" id="c-balance-tip">From your card app or latest statement. Use a minus if the card owes you.</span></span></div>
+        <input id="c-balance" aria-describedby="c-balance-tip" name="balance" type="number" step="0.01" placeholder="0.00"></div>
+      <div class="field"><div class="field-lbl"><label for="c-due">Payment due day</label><span class="tip"><button type="button" class="tip-btn" aria-label="About Payment due day" aria-describedby="c-due-tip">?</button><span class="tip-box" role="tooltip" id="c-due-tip">Day of the month. 31 means the last day.</span></span></div>
+        <input id="c-due" aria-describedby="c-due-tip" name="dueDay" type="number" min="1" max="31" step="1" placeholder="e.g. 15"></div>
+      <div class="field"><div class="field-lbl"><label for="c-min">Monthly payment <em>optional</em></label><span class="tip"><button type="button" class="tip-btn" aria-label="About Monthly payment" aria-describedby="c-min-tip">?</button><span class="tip-box" role="tooltip" id="c-min-tip">What you plan to pay. Paying less still counts as paid.</span></span></div>
+        <input id="c-min" aria-describedby="c-min-tip" name="minPay" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00"></div>
       <div class="field full"><label>Colour</label><div class="swatches" id="ccSwatches"></div></div>
       <div class="field full"><label for="c-notes">Notes <em>optional</em></label><textarea id="c-notes" name="notes" rows="2" maxlength="300"></textarea></div>
       <p class="form-error" id="ccError" hidden></p>
@@ -486,7 +445,7 @@
 <!-- credit cards: every payment on one card -->
 <dialog id="ccHistModal" class="modal wide">
   <div class="modal-head">
-    <h2 id="ccHistTitle">Payments</h2>
+    <div class="hist-ttl"><span class="hist-ic"></span><div><h2 id="ccHistTitle"></h2><small>Credit Card History</small></div></div>
     <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
   </div>
   <div class="hist-body" id="ccHistBody"></div>
@@ -509,10 +468,10 @@
         <p class="dup-hint" id="dupHint" hidden></p></div>
       <div class="field"><label for="f-amount" id="f-amount-label">Amount</label><input id="f-amount" name="amount" type="number" step="0.01" min="0" placeholder="0.00"></div>
       <div class="field"><label for="f-freq">Repeats</label><select id="f-freq" name="freq"></select></div>
-      <div class="field"><label for="f-start">Deduction date</label><input id="f-start" name="start" type="hidden" data-datepicker data-placeholder="Pick a date">
-        <small>Any date it gets deducted (e.g. the next one). It repeats from here. Changing it later keeps past deadlines as they were.</small></div>
-      <div class="field"><label for="f-end">End date <em>optional</em></label><input id="f-end" name="end" type="hidden" data-datepicker data-clearable data-placeholder="No end date">
-        <small>Leave empty if it never ends.</small></div>
+      <div class="field"><div class="field-lbl"><label for="f-start">Deduction date</label><span class="tip"><button type="button" class="tip-btn" aria-label="About Deduction date" aria-describedby="f-start-tip">?</button><span class="tip-box" role="tooltip" id="f-start-tip">Any date it gets deducted (e.g. the next one). It repeats from here. Changing it later keeps past deadlines as they were.</span></span></div>
+        <input id="f-start" name="start" type="hidden" data-datepicker data-placeholder="Pick a date"></div>
+      <div class="field"><div class="field-lbl"><label for="f-end">End date <em>optional</em></label><span class="tip"><button type="button" class="tip-btn" aria-label="About End date" aria-describedby="f-end-tip">?</button><span class="tip-box" role="tooltip" id="f-end-tip">Leave empty if it never ends.</span></span></div>
+        <input id="f-end" name="end" type="hidden" data-datepicker data-clearable data-placeholder="No end date"></div>
       <div class="field"><label for="f-cat">Category</label><select id="f-cat" name="category"></select></div>
       <div class="field"><label for="f-acct">Paid from <em>optional</em></label><select id="f-acct" name="account"></select></div>
       <div class="field full" id="movePays" hidden><label class="check"><input type="checkbox" name="movePays"> <span id="movePaysText"></span></label></div>
@@ -543,6 +502,7 @@
 <script src="update.js"></script>
 <script src="controls.js"></script>
 <script src="export.js"></script>
+<script src="tock.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

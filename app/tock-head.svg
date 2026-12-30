@@ -1,19 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="60 42 182 196" role="img" aria-label="RECUR">
-  <!-- Tock's head: the RECUR logo -->
-  <g transform="translate(104 78) rotate(-32)">
-    <path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#FFC93C" stroke="#1A1A1A" stroke-width="7" stroke-linejoin="round"/>
-    <rect x="-30" y="11" width="60" height="8" rx="4" fill="#FFC93C" stroke="#1A1A1A" stroke-width="7"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-114 -108 228 197" role="img" aria-label="RECUR">
+  <!-- Tock's head: the RECUR logo (the same drawing as head() in tock.js) -->
+  <g fill="#FFC93C" stroke="#1A1A1A" stroke-width="8" stroke-linejoin="round">
+    <path transform="translate(-66 -68) rotate(-34)" d="M-34 16Q-34 -28 0 -28Q34 -28 34 16Z"/>
+    <path transform="translate(66 -68) rotate(34)" d="M-34 16Q-34 -28 0 -28Q34 -28 34 16Z"/>
   </g>
-  <g transform="translate(196 78) rotate(32)">
-    <path d="M-26 14 Q-26 -20 0 -20 Q26 -20 26 14 Z" fill="#FFC93C" stroke="#1A1A1A" stroke-width="7" stroke-linejoin="round"/>
-    <rect x="-30" y="11" width="60" height="8" rx="4" fill="#FFC93C" stroke="#1A1A1A" stroke-width="7"/>
-  </g>
-  <circle cx="158" cy="158" r="74" fill="#1A1A1A"/>
-  <circle cx="150" cy="150" r="74" fill="#D92D35" stroke="#1A1A1A" stroke-width="8"/>
-  <circle cx="150" cy="152" r="54" fill="#FFFFFF" stroke="#1A1A1A" stroke-width="7"/>
-  <g stroke="#1A1A1A" stroke-width="7" stroke-linecap="round"><path d="M150 104v8M150 192v8M102 152h8M190 152h8"/></g>
-  <circle cx="121" cy="166" r="8" fill="#FF9FD2"/><circle cx="179" cy="166" r="8" fill="#FF9FD2"/>
-  <circle cx="134" cy="148" r="9.5" fill="#1A1A1A"/><circle cx="134" cy="144" r="3.2" fill="#FFFFFF"/><circle cx="166" cy="148" r="9.5" fill="#1A1A1A"/><circle cx="166" cy="144" r="3.2" fill="#FFFFFF"/>
-  
-  <path d="M137 167 Q150 180 163 167" fill="none" stroke="#1A1A1A" stroke-width="7" stroke-linecap="round"/>
+  <path d="M-108 6C-110 -48 -62 -84 0 -84C62 -84 110 -48 108 6C106 56 60 80 0 80C-60 80 -106 56 -108 6Z" fill="#C8434A" stroke="#1A1A1A" stroke-width="8"/>
+  <path d="M-86 6C-88 -36 -50 -62 0 -62C50 -62 88 -36 86 6C84 44 48 62 0 62C-48 62 -84 44 -86 6Z" fill="#FFFFFF"/>
+  <g fill="#FFFFFF" stroke="#1A1A1A" stroke-width="8"><ellipse cx="-31" cy="-20" rx="29" ry="32"/><ellipse cx="31" cy="-22" rx="29" ry="32"/></g>
+  <g fill="#1A1A1A"><ellipse cx="-25" cy="-17" rx="10.5" ry="14.5"/><ellipse cx="37" cy="-19" rx="10.5" ry="14.5"/></g>
+  <path d="M-75 6h9M66 6h9M-15 33Q0 48 17 32" fill="none" stroke="#1A1A1A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
