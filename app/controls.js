@@ -30,7 +30,9 @@ const Controls = (() => {
     let top = r.bottom + 6;
     if (top + h > innerHeight - 8 && r.top - h - 6 > 8) top = r.top - h - 6;
     pop.style.top = `${Math.max(8, top)}px`;
-    pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
+    // no room to the right: line up with the right edge of the button instead
+    const left = r.left + w > innerWidth - 8 ? r.right - w : r.left;
+    pop.style.left = `${Math.max(8, Math.min(left, innerWidth - w - 8))}px`;
   }
   function show(anchor, cls, onKey) {
     close();
@@ -64,7 +66,8 @@ const Controls = (() => {
   }, true);
 
   // ---------------------------------------------------------- dropdown
-  function selLabel(sel) { return sel.options[sel.selectedIndex]?.text ?? ''; }
+  // data-prefix: a label that stays on the field but not in the list, e.g. "Sort: "
+  function selLabel(sel) { return (sel.dataset.prefix || '') + (sel.options[sel.selectedIndex]?.text ?? ''); }
 
   function enhanceSelect(sel) {
     if (sel._dd) return;
@@ -316,7 +319,7 @@ const Controls = (() => {
   }
 
   // ---------------------------------------------------------- action menu
-  // items: [{ label, icon (svg string), run, disabled }]. Clicking the anchor again closes it.
+  // items: [{ label, icon (svg string), run, disabled, danger (red when hovered) }]. Clicking the anchor again closes it.
   function menu(anchor, items) {
     if (open?.anchor === anchor) return close();
     let active = items.findIndex(i => !i.disabled);
@@ -335,7 +338,7 @@ const Controls = (() => {
     });
     pop.setAttribute('role', 'menu');
     pop.innerHTML = items.map((it, i) =>
-      `<div class="dd-opt menu-opt${it.disabled ? ' disabled' : ''}" role="menuitem" data-i="${i}"${it.disabled ? ' aria-disabled="true"' : ''}>${it.icon || ''}<span>${esc(it.label)}</span></div>`).join('');
+      `<div class="dd-opt menu-opt${it.disabled ? ' disabled' : ''}${it.danger ? ' danger' : ''}" role="menuitem" data-i="${i}"${it.disabled ? ' aria-disabled="true"' : ''}>${it.icon || ''}<span>${esc(it.label)}</span></div>`).join('');
     pop.addEventListener('mousedown', e => e.preventDefault());
     pop.addEventListener('click', e => { e.stopPropagation(); const o = e.target.closest('.dd-opt'); if (o) run(+o.dataset.i); });
     pop.addEventListener('mousemove', e => { const o = e.target.closest('.dd-opt'); if (o && !items[+o.dataset.i].disabled) { active = +o.dataset.i; paint(); } });

@@ -43,11 +43,13 @@ const ICONS = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   // drawn a little above the middle: a triangle's weight is at its base, so dead center looks low
   alert: '<path d="M12 7.7v4M12 15.7h.01"/><path d="M10.3 2.6 1.8 16.7a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 2.6a2 2 0 0 0-3.4 0z"/>',
+  bang: '<path d="M12 5v9M12 19h.01"/>',
   trend: '<path d="m22 7-8.5 8.5-5-5L2 17M16 7h6v6"/>',
   zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
   sparkle: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
   note: '<path d="M4 3h16v12l-6 6H4z"/><path d="M14 21v-6h6M8 8h8M8 12h5"/>',
   more: '<circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/>',
+  grip: '<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"/>',
   columns: '<rect x="3" y="3" width="18" height="18"/><path d="M9 3v18M15 3v18"/>',
   history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
   cart: '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.6 12.2a1 1 0 0 0 1 .8h9.8a1 1 0 0 0 1-.8L21 7H6"/>',
@@ -559,7 +561,7 @@ function replaceAll(next, msg) {
 const applyTheme = () => { document.documentElement.dataset.theme = state.settings.theme === 'dark' ? 'dark' : 'light'; };
 applyTheme();
 
-const ui = { view: 'overview', calMonth: new Date(today().getFullYear(), today().getMonth(), 1), q: '', cat: '', freq: '', sort: 'next', exView: 'months', catView: 'bills', trend: 'chart', upLater: false, bell: 'all', status: 'all', period: 'next3' };
+const ui = { view: 'overview', calMonth: new Date(today().getFullYear(), today().getMonth(), 1), q: '', cat: '', freq: '', sort: 'next', type: '', exView: 'months', catView: 'bills', trend: 'chart', upLater: false, bell: 'all', status: 'all', period: 'next3' };
 
 // ---------------------------------------------------------------- money
 function money(n, compact = false) {
@@ -596,14 +598,17 @@ const autoTag = e => (e.autopay ? `<span class="auto">${ic('zap')}Auto</span>` :
 
 // ---------------------------------------------------------------- render shell
 
+let headTock = null; // the Tock on a page's banner, so a redraw doesn't start him over
 function render() {
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === ui.view));
   $('#topDate').innerHTML = topDate(today());
-  const view = $('#view'), restore = keepTyping(view);
+  const view = $('#view');
   Controls.close();
   view.innerHTML = updateStrip() + ({ overview: viewOverview, expenses: viewExpenses, spending: viewSpending, earnings: viewEarnings, accounts: viewAccounts, cards: viewCards, notes: viewNotes, lists: viewLists, settings: viewSettings })[ui.view]();
-  restore();
   $$('.tock-write', view).forEach(svg => Tock.play(svg, 'write'));
+  const stage = $('.bh-stage > div svg', view), wave = $('.bh-wave', view), act = stage?.dataset.tock;
+  headTock = stage ? Tock.play(stage, act, null, headTock?.act === act ? headTock : null) : null;
+  if (wave) Tock.play(wave, 'wave', null, { start: headTock.start });
   Controls.enhance(view);
   renderBell();
   renderNextUp();
@@ -614,22 +619,12 @@ function render() {
   else { outlookObserver?.disconnect(); }
 }
 
-// A half-typed expense or earning survives a re-render (say, ticking a bill in the bell list)
-function keepTyping(view) {
-  const f = view.querySelector('.spend-add'), els = f ? [...f.elements].filter(el => el.id && el.tagName !== 'BUTTON') : [];
-  if (!els.some(el => /text|number/.test(el.type) && el.value)) return () => {};
-  const vals = els.map(el => [el.id, el.value]), at = els.includes(document.activeElement) ? document.activeElement.id : '';
-  return () => {
-    for (const [id, v] of vals) { const el = document.getElementById(id); if (el && (!el.options || [...el.options].some(o => o.value === v))) el.value = v; }
-    if (at) document.getElementById(at)?.focus();
-  };
-}
-
 // today in the top bar: a tear-off calendar page, then the weekday over the month and year
 const topDate = d => `<span class="td-page"><span>${monShort(d)}</span><b>${d.getDate()}</b></span>
   <span class="td-txt">${esc(d.toLocaleDateString(undefined, { weekday: 'long' }))}<small>${esc(d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</small></span>`;
-function pageHead(title, tag, actions = '') {
-  return `<div class="page-head"><div><h1>${title}</h1>${tag ? `<span class="tagline">${tag}</span>` : ''}</div><div class="head-actions">${actions}</div></div>`;
+// banner: what Tock does on a stage between the title and the buttons ('dizzy' on Bills, 'rejoice' on Earnings, 'chase' on Expenses, 'inspect' on the Overview)
+function pageHead(title, tag, actions = '', banner = '', tour = false) {
+  return `<div class="page-head${banner ? ` banner ${banner}` : ''}"><div>${tour ? `<div class="h-tour"><h1>${title}</h1><button class="tour-btn" data-act="tour" title="Take a tour" aria-label="Take a tour of this page">?</button></div>` : `<h1>${title}</h1>`}${tag ? `<span class="tagline">${tag}</span>` : ''}</div>${banner ? `<div class="bh-stage" style="--since: -${(performance.now() / 1000).toFixed(2)}s"><div><svg viewBox="-1 -2 2 436" data-tock="${banner}" aria-hidden="true"></svg></div>${banner === 'inspect' ? '<svg class="bh-wave" viewBox="-800 0 3200 152" aria-hidden="true"></svg>' : ''}</div>` : ''}<div class="head-actions">${actions}</div></div>`;
 }
 // a newer RECUR is on GitHub (see update.js): a banner on every page until it's installed or "Later" is clicked
 const updLink = (cls = 'sm') => {
@@ -658,12 +653,20 @@ const exportBtn = `<button class="btn" data-act="export-report">${ic('download')
 // Tock writing with a big pencil, on empty pages (drawn by tock.js; render() starts him)
 const TOCK_WRITE = '<svg class="tock-write" viewBox="-175 20 310 385" role="img" aria-label="Tock the clock writing with a pencil"></svg>';
 
-function emptyState() {
-  return `<div class="card empty">${TOCK_WRITE}
-    <h2>No bills yet</h2>
-    <p>Add the bills and subscriptions that come out of your account on a schedule. RECUR works out every upcoming deduction date for you.</p>
-    <div class="acts">${addBtn}<button class="btn" data-act="sample">${ic('sparkle')}Load sample data</button></div></div>`;
-}
+// a page with nothing on it yet: what it's for, and the button to start. The buttons at the top stay away until then.
+const emptyPage = (title, text, btns) => `<div class="card empty">${TOCK_WRITE}<h2>${title}</h2><p>${text}</p><div class="acts">${btns}</div></div>`;
+
+// the Overview of a brand-new RECUR
+const FIRST_STEPS = [
+  { act: 'ac-add', icon: 'wallet', color: 'mustard', title: 'Add a Wallet', text: 'Where you keep your money, and how much is in it now.', btn: 'Add wallet' },
+  { act: 'add', icon: 'tag', color: 'lavender', title: 'Add Your Bills', text: 'Anything you pay again and again, like rent or internet.', btn: 'Add bill' },
+  { act: 'er-add', icon: 'cash', color: 'tea', title: 'Add Your Earnings', text: 'Your salary and any other money coming in.', btn: 'Add earning' },
+];
+const welcome = () => `<div class="card empty">${TOCK_WRITE}
+  <h2>Welcome to RECUR</h2><p>Three things to get you started. Do them in any order.</p>
+  <div class="steps">${FIRST_STEPS.map((x, i) => `<div class="step"><span class="tile ${x.color}">${ic(x.icon)}</span><h3>${x.title}</h3><p>${x.text}</p>
+    <button class="btn${i ? '' : ' dark'}" data-act="${x.act}">${ic('plus')}${x.btn}</button></div>`).join('')}</div>
+  <div class="sample">Just looking around? <button data-act="sample">Load sample data</button></div></div>`;
 
 // ---------------------------------------------------------------- overview
 // how many characters a value has, for app.css to size it so a big amount still fits
@@ -679,8 +682,9 @@ function stat({ label, value, sub = '', badge = '', icon, cls = '' }) {
 
 // Two columns of cards, each as tall as its content; a narrow window has one column, in the order set in app.css (.ov).
 function viewOverview() {
-  const head = pageHead('Overview', '', state.expenses.length ? exportBtn + addBtn : addBtn);
-  if (![state.expenses, state.gone, state.spend, state.earn, state.plans, state.cards, balAccts()].some(l => l.length)) return head + emptyState();
+  const any = [state.expenses, state.gone, state.spend, state.earn, state.plans, state.cards, balAccts()].some(l => l.length);
+  const head = pageHead('Overview', '', state.expenses.length ? exportBtn : '', any ? 'inspect' : '', any);
+  if (!any) return head + welcome();
   const late = overdueAll();
   return `${head}<div class="ov">
     <div class="ov-col">${monthCard(late)}${upcomingCard(late)}${trendCard()}</div>
@@ -923,7 +927,7 @@ function outlookSVG(months, W, H) {
   return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Money out (bills and expenses) beside money earned, per month">
     ${grid}${split}
     ${cols}
-    <line x1="${L}" x2="${W - R}" y1="${T + ih}" y2="${T + ih}" stroke="var(--ink)" stroke-width="2.5"/>
+    <line x1="${L}" x2="${W - R}" y1="${T + ih}" y2="${T + ih}" stroke="var(--ink)" shape-rendering="crispEdges"/>
   </svg>`;
 }
 // By category card (Overview): toggles between bills (monthly equivalent) and this month's expenses.
@@ -942,7 +946,7 @@ function spendCategoryBars() {
   const k = toISO(today()).slice(0, 7), by = {};
   state.spend.filter(s => spendKey(s) === k).forEach(s => { by[s.category] = (by[s.category] || 0) + s.amount; });
   return catBarRows(by, `<p class="hint">No expenses logged this month yet.</p>
-    <button class="btn sm" data-act="go" data-view="spending">${ic('cart')}Log an expense</button>`);
+    <button class="btn sm" data-act="sp-add">${ic('plus')}Add expense</button>`);
 }
 function categoryBars(active) {
   const by = {};
@@ -966,8 +970,7 @@ function balPick() {
   if (!list.length) return `<label class="bal-input"><span>BALANCE</span><input id="balInput" type="number" step="0.01" placeholder="Enter current balance" value="${esc(state.settings.balance)}"></label>`;
   const cur = list.find(a => a.id === state.settings.balAcct), one = list.length === 1;
   return `<div class="bal-pick">
-    <select class="select" id="balAcct" aria-label="Wallet to check">${one ? '' : `<option value="">All wallets</option>`}${list.map(a => `<option value="${a.id}" ${one || a === cur ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
-    <button class="btn sm" data-act="go" data-view="accounts">${ic('wallet')}Wallets</button></div>`;
+    <select class="select" id="balAcct" aria-label="Wallet to check">${one ? '' : `<option value="">All wallets</option>`}${list.map(a => `<option value="${a.id}" ${one || a === cur ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>`;
 }
 // Payments one account has to cover: { account, amt, est, card }. "All" also takes those with no account picked, but not
 // ones on a credit card or another account that has no balance here: that money doesn't come out of these accounts.
@@ -1020,15 +1023,24 @@ function updateBalance() {
   // enough in total can still leave one account short: say which, and offer to move money
   const short = list.length > 1 ? list.map(a => ({ a, left: round2(ledger(a).bal - dueSum(duesFor(dueBy(addDays(t, 29)), [a], false))) })).filter(x => x.left < 0 && pick.includes(x.a)) : [];
   out.innerHTML = `${pick ? `<div class="bal-now"><span class="lbl">Balance now</span><b>${est ? '~' : ''}${esc(money(bal))}</b></div>` : ''}<div class="bal-rows">${rows}</div>
-    ${short.map(({ a, left }) => `<div class="bal-short">${ic('alert')}<span class="grow"><b>${esc(a.name)}</b> is ${esc(money(-left))} short for what's due from it in the next 30 days.</span><button class="btn sm" data-act="mv-add" data-id="${a.id}">Transfer</button></div>`).join('')}`;
+    ${short.map(({ a, left }) => `<div class="bal-short"><span class="grow"><b>${esc(a.name)}</b> is <b>${esc(money(-left))}</b> short for what's due from it in the next 30 days.</span><button class="btn sm" data-act="mv-add" data-id="${a.id}">Transfer</button></div>`).join('')}`;
 }
 
 // ---------------------------------------------------------------- expenses
 // the search box above a page's list; pages share it, and going to another page clears it
 const searchBox = hint => `<label class="search">${ic('search')}<input id="listSearch" placeholder="${hint}" value="${esc(ui.q)}" autocomplete="off"></label>`;
 const matchesSearch = (...texts) => { const q = ui.q.trim().toLowerCase(); return !q || texts.some(v => String(v || '').toLowerCase().includes(q)); };
-// Expenses and Earnings: the box, and what the search found across every month
-const logSearch = (hint, found) => `<div class="toolbar">${searchBox(hint)}${!ui.q.trim() ? '' : `<span class="hint" role="status">${found.length ? `${count(found.length, 'result')} · Total <b>${esc(money(spendSum(found)))}</b>` : 'Nothing found. Try another word.'}</span>`}</div>`;
+// Expenses and Earnings: the box, the category filter, and what they found across every month
+const logFiltered = () => !!(ui.q.trim() || ui.type);
+const logSearch = (hint, found, names) => `<div class="toolbar">${searchBox(hint)}
+    <select class="select" id="fType" aria-label="Filter by category"><option value="">All categories</option>${names.map(c => `<option ${c === ui.type ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+    ${!logFiltered() ? '' : `<span class="hint" role="status">${found.length ? `${count(found.length, 'result')} · Total <b>${esc(money(spendSum(found)))}</b>` : ui.type ? `Nothing found. Try another word or all categories.` : 'Nothing found. Try another word.'}</span>`}</div>`;
+// the choices: only what's been used, in the list's order. A picked one that's gone resets the filter.
+function usedTypes(order, used) {
+  const has = new Set(used), names = [...new Set([...order, ...has])].filter(c => has.has(c));
+  if (!names.includes(ui.type)) ui.type = '';
+  return names;
+}
 const hasFilters = () => !!(ui.q.trim() || ui.cat || ui.freq);
 function filteredExpenses() {
   return state.expenses.filter(e =>
@@ -1049,8 +1061,8 @@ const STATUSES = { all: 'All bills', unpaid: 'Unpaid only', paid: 'Paid only', o
 
 function viewExpenses() {
   const head = pageHead('Bills', count(state.expenses.length, 'recurring item'),
-    `${exportBtn}${addBtn}`);
-  if (!state.expenses.length) return head + emptyState();
+    state.expenses.length ? exportBtn + addBtn : '', state.expenses.length ? 'dizzy' : '', state.expenses.length > 0);
+  if (!state.expenses.length) return head + emptyPage('No Bills Yet', 'Add anything you pay again and again, like rent or subscriptions. RECUR works out every due date for you.', addBtn);
 
   const cats = [...new Set(state.expenses.map(e => e.category))].sort();
   if (!cats.includes(ui.cat)) ui.cat = ''; // renamed or deleted since it was picked
@@ -1066,7 +1078,7 @@ function viewExpenses() {
     ${months
       ? `<select class="select" id="fStatus">${Object.entries(STATUSES).map(([k, l]) => opt(k, l, ui.status)).join('')}</select>
          <select class="select" id="fPeriod">${Object.entries(PERIODS).map(([k, p]) => opt(k, p.label, ui.period)).join('')}</select>`
-      : `<select class="select" id="fSort">${opt('next', 'Sort: next due', ui.sort)}${opt('amount', 'Sort: amount', ui.sort)}${opt('monthly', 'Sort: monthly cost', ui.sort)}${opt('name', 'Sort: name', ui.sort)}</select>`}
+      : `<select class="select" id="fSort" data-prefix="Sort: ">${opt('next', 'Next due', ui.sort)}${opt('amount', 'Amount', ui.sort)}${opt('monthly', 'Monthly cost', ui.sort)}${opt('name', 'Name', ui.sort)}</select>`}
   </div>`;
   return head + seg + toolbar + (months ? monthTables() : expenseTable());
 }
@@ -1211,17 +1223,29 @@ function expenseTable() {
         ${d && e.active ? payBtn(e, d, true) : ''}
         ${histBtn(e)}
         <button class="icon-btn sm" title="Edit" data-act="edit" data-id="${e.id}">${ic('edit')}</button>
-        <button class="icon-btn sm" title="${e.active ? 'Pause' : 'Resume'}" data-act="toggle" data-id="${e.id}">${ic(e.active ? 'pause' : 'play')}</button>
-        <button class="icon-btn sm del" title="Delete" data-act="delete" data-id="${e.id}">${ic('trash')}</button>
+        <button class="icon-btn sm" title="${e.active ? 'Pause' : 'Resume'} or delete" aria-haspopup="menu" aria-expanded="false" data-act="bill-menu" data-id="${e.id}">${ic('more')}</button>
       </div></td></tr>`;
   }).join('') : `<tr><td colspan="7"><p class="hint" style="padding:12px 0">No bills match these filters.</p></td></tr>`;
 
-  const monthlyTotal = rows.reduce((s, e) => s + monthlyEq(e), 0);
-  return `<div class="card table-wrap">
-    <table class="tbl"><thead><tr><th>Name</th><th>Category</th><th>Amount</th><th>Repeats</th><th>Next deduction</th><th>Per month</th><th style="text-align:right">Actions</th></tr></thead>
-    <tbody>${body}</tbody></table>
-    <div class="tfoot-sum"><span>Shown: ${rows.length}</span><span>Per month <b>${rows.some(e => e.varies) ? '~' : ''}${money(monthlyTotal)}</b></span><span>Per year <b>${rows.some(e => e.varies) ? '~' : ''}${money(monthlyTotal * 12)}</b></span></div>
-  </div>`;
+  // every amount up here is per month, so weekly and yearly bills add up; paused and ended ones count as 0
+  const perMonth = rows.map(e => ({ category: e.category, amount: monthlyEq(e) })).filter(x => x.amount), monthlyTotal = perMonth.reduce((s, x) => s + x.amount, 0), est = rows.some(e => e.varies) ? '~' : '';
+  return `<section class="card month-card spend-month">
+    <div class="month-head"><h3>All Bills</h3><span class="grow"></span>
+      <span class="mstat">Items <b>${rows.length}</b></span>
+      <span class="mstat paid">Per month <b>${est}${esc(money(monthlyTotal))}</b></span></div>
+    <div class="spend-cats">${topPills(perMonth, x => x.category, catColor)}</div>
+    <div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Category</th><th>Amount</th><th>Repeats</th><th>Next deduction</th><th>Per month</th><th style="text-align:right">Actions</th></tr></thead>
+    <tbody>${body}</tbody></table></div>
+    <div class="tfoot-sum"><span>${count(rows.length, 'item')}</span><span>Per month <b>${est}${money(monthlyTotal)}</b></span><span>Per year <b>${est}${money(monthlyTotal * 12)}</b></span></div>
+  </section>`;
+}
+
+function billMenu(el) {
+  const e = billById(el.dataset.id); if (!e) return;
+  Controls.menu(el, [
+    { label: e.active ? 'Pause' : 'Resume', icon: ic(e.active ? 'pause' : 'play'), run: () => togglePause(e.id) },
+    { label: 'Delete', icon: ic('trash'), danger: true, run: () => askDelete(e.id) },
+  ]);
 }
 
 // ---------------------------------------------------------------- calendar (a tab on the Bills page)
@@ -1232,7 +1256,7 @@ function billCalendar() {
   const gStart = new Date(y, mo, 1 - offset), gEnd = addDays(gStart, cellsN - 1);
   const byDay = {};
   upcoming(gStart, gEnd).forEach(x => (byDay[toISO(x.d)] ||= []).push(x));
-  const monthTotal = sumText(upcoming(new Date(y, mo, 1), endOfMonth(m)));
+  const all = upcoming(new Date(y, mo, 1), endOfMonth(m)), paidOnes = all.filter(x => isPaid(x.e, x.d)), unpaidOnes = all.filter(x => !isPaid(x.e, x.d));
   const t = today();
 
   const dows = [];
@@ -1244,12 +1268,13 @@ function billCalendar() {
     const chip = ({ e }) => {
       const paid = isPaid(e, d), late = lateSet.has(e.id);
       const state_ = paid ? 'paid' : late ? 'overdue' : d < t ? 'past' : 'due';
-      return `<button type="button" class="chip ${paid ? 'is-paid' : ''} ${paid && d < t ? 'past' : ''} ${late ? 'late' : ''}" style="--cat:${catColor(e.category)}"
+      return `<button type="button" class="chip${paid ? ' is-paid' : late ? ' late' : ''}" style="--cat:${catColor(e.category)}"
         data-act="chip" data-id="${e.id}" data-date="${toISO(d)}" title="${esc(e.name)} — ${esc(amtText(e, d))}${isEstimate(e, d) ? ' (estimate)' : ''} · ${state_}">
-        <span>${paid ? ic('check') : late ? '! ' : ''}${esc(e.name)}</span><span${isEstimate(e, d) ? ' class="est"' : ''}>${esc(amtText(e, d, moneyShort))}</span></button>`;
+        <span class="chip-txt"><b>${esc(e.name)}</b><small>${esc(amtText(e, d, moneyShort))}${late ? ' · Late' : ''}</small></span>${paid ? `<i class="chip-mark">${ic('check')}</i>` : late ? `<i class="chip-mark">${ic('bang')}</i>` : ''}</button>`;
     };
-    cells.push(`<div class="cal-cell ${d.getMonth() !== mo ? 'out' : ''} ${+d === +t ? 'today' : ''}">
-      <div class="top"><span class="dn">${d.getDate()}</span>${items.length ? `<span class="dsum">${esc(sumText(items, moneyShort))}</span>` : ''}</div>
+    cells.push(`<div class="cal-cell ${d.getMonth() !== mo ? 'out' : d < t ? 'gone' : ''} ${+d === +t ? 'today' : ''}">
+      <div class="top"><span class="dn">${d.getDate()}</span>${items.length > 1 ? `<span class="dsum">${esc(sumText(items, moneyShort))}</span>` : ''}
+        <button type="button" class="icon-btn cal-add" tabindex="-1" data-act="add" data-date="${toISO(d)}" title="Add a bill on ${esc(fmtShort(d))}">${ic('plus')}</button></div>
       ${items.map(chip).join('')}
     </div>`);
   }
@@ -1257,11 +1282,13 @@ function billCalendar() {
     <div class="cal-head">
       <button class="month-btn" data-act="cal-pick" aria-haspopup="dialog" aria-expanded="false" title="Choose month and year">
         <span>${m.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>${ic('down')}</button>
-      <button class="btn sm" data-act="cal" data-dir="0">Today</button>
-      <span class="grow"></span>
-      <span class="pill" style="background:var(--mustard);font-size:12px;padding:8px 12px">Month total: ${esc(monthTotal)}</span>
       <button class="icon-btn" data-act="cal" data-dir="-1" title="Previous month">${ic('left')}</button>
       <button class="icon-btn" data-act="cal" data-dir="1" title="Next month">${ic('right')}</button>
+      <button class="btn sm" data-act="cal" data-dir="0">Today</button>
+      <span class="grow"></span>
+      <span class="cal-sums"><span class="mstat">Total <b>${esc(sumText(all))}</b></span>
+      <span class="mstat paid">Paid <b>${esc(sumText(paidOnes))}</b></span>
+      <span class="mstat left">Left <b>${esc(sumText(unpaidOnes))}</b></span></span>
     </div>
     <div class="card cal"><div class="cal-grid">${dows.join('')}${cells.join('')}</div></div>`;
 }
@@ -1394,16 +1421,82 @@ function acctOptions(sel = '', cards = true) {
 }
 const usageOf = (kind, name) => [...state.expenses, ...state.spend, ...state.earn, ...state.plans, ...state.cards.flatMap(c => c.payments)].filter(e => e[LIST_KIND[kind].field] === name).length;
 
+// ---- lists you put in order by dragging a row by its grip (or with the arrow keys on it): note columns and categories
+const gripBtn = name => `<button type="button" class="grip" title="Drag to move" aria-label="Move ${esc(name)}: drag, or press the up and down arrow keys">${ic('grip')}</button>`;
+const reorder = (list, from, to) => { const l = list.slice(); l.splice(to, 0, ...l.splice(from, 1)); return l; };
+// root: listens here, so the rows can be redrawn. boxSel: what holds the rows.
+// start(box) before a move, over(from, to) each time the row passes another, done(from, to, box) when it lands (from === to: put back)
+function dragSort(root, boxSel, { start, over, done }) {
+  const pick = ev => { const grip = ev.target.closest('.grip'), box = grip?.closest(boxSel), rows = box && [...box.children]; return box ? { grip, box, rows, from: rows.findIndex(r => r.contains(grip)) } : null; };
+  root.addEventListener('pointerdown', ev => {
+    const p = !ev.button && pick(ev); if (!p) return;
+    const { grip, box, rows, from } = p, row = rows[from];
+    ev.preventDefault(); grip.focus(); start?.(box);
+    const tops = rows.map(r => r.offsetTop), hs = rows.map(r => r.offsetHeight), h = hs[from], last = rows.length - 1;
+    const step = rows[1] ? h + tops[1] - tops[0] - hs[0] : h; // how far the others slide aside: the row and the gap
+    let scroller = box.parentElement; while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    const y0 = ev.clientY, scroll0 = scroller?.scrollTop ?? 0;
+    let to = from, y = y0, frame = 0;
+    const place = () => {
+      box.style.setProperty('--slot', `${to > from ? tops[to] + hs[to] - h : tops[to]}px`);
+      rows.forEach((r, i) => { if (r !== row) r.style.transform = i > from && i <= to ? `translateY(${-step}px)` : i < from && i >= to ? `translateY(${step}px)` : ''; });
+      over?.(from, to);
+    };
+    const follow = () => {
+      const dy = Math.max(tops[0] - tops[from], Math.min(tops[last] + hs[last] - h - tops[from], y - y0 + (scroller?.scrollTop ?? 0) - scroll0)), top = tops[from] + dy;
+      row.style.transform = `translateY(${dy}px)`;
+      const mid = i => tops[i] + hs[i] / 2, down = rows.findLastIndex((r, i) => i > from && top + h >= mid(i)), up = rows.findIndex((r, i) => i < from && top <= mid(i));
+      const at = down > 0 ? down : up >= 0 ? up : from;
+      if (at !== to) { to = at; place(); }
+    };
+    const tick = () => { // near the top or bottom edge of the page: scroll it, for lists longer than the window
+      if (!grip.isConnected) return end(from); // the page was redrawn underneath
+      const r = scroller?.getBoundingClientRect(), by = !r || y === y0 ? 0 : y < r.top + 60 ? -8 : y > r.bottom - 40 ? 8 : 0;
+      if (by) { scroller.scrollTop += by; follow(); }
+      frame = requestAnimationFrame(tick);
+    };
+    const move = e => { y = e.clientY; follow(); };
+    const end = at => {
+      cancelAnimationFrame(frame);
+      grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', drop); grip.removeEventListener('lostpointercapture', cancel);
+      document.removeEventListener('keydown', onEsc, true);
+      box.classList.remove('sorting'); row.classList.remove('lifted'); rows.forEach(r => { r.style.transform = ''; });
+      done(from, at, box);
+    };
+    const drop = () => end(to), cancel = () => end(from);
+    const onEsc = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); } };
+    grip.setPointerCapture(ev.pointerId);
+    grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', drop); grip.addEventListener('lostpointercapture', cancel);
+    document.addEventListener('keydown', onEsc, true);
+    box.style.setProperty('--slot-h', `${h}px`);
+    box.classList.add('sorting'); row.classList.add('lifted'); place(); tick();
+  });
+  root.addEventListener('keydown', ev => {
+    const dir = { ArrowUp: -1, ArrowDown: 1 }[ev.key], p = dir && pick(ev); if (!p) return;
+    ev.preventDefault();
+    if (p.rows[p.from + dir]) { start?.(p.box); done(p.from, p.from + dir, p.box); }
+  });
+}
+// Categories, and wallets without a balance on the Wallets page
+dragSort($('#view'), '.li-list', {
+  done(from, to, box) {
+    const { kind } = box.dataset, k = LIST_KIND[kind].key, own = x => kind === 'cat' || !hasBal(x), next = reorder(state.lists[k].filter(own), from, to), { id } = next[to];
+    if (from !== to) {
+      state.lists[k] = state.lists[k].map(x => (own(x) ? next.shift() : x)); // wallets with a balance keep their places
+      save();
+    }
+    render();
+    $(`.li-row[data-id="${id}"] .grip`)?.focus();
+  },
+});
 // one row of a managed list (the Categories page, and accounts without a balance on the Accounts page)
-function listRow(kind, it, i, n, extra = '') {
+function listRow(kind, it, n, extra = '') {
   const uses = usageOf(kind, it.name), only = kind === 'cat' && n === 1;
-  return `<div class="li-row">
+  return `<div class="li-row" data-id="${it.id}">${n > 1 ? gripBtn(it.name) : ''}
     ${kind === 'cat' ? `<span class="swatch" style="background:${it.color}"></span>` : `<span class="swatch acct">${ic('wallet')}</span>`}
     <button class="li-name" data-act="${kind === 'cat' ? 'li-edit' : 'ac-edit'}" data-kind="${kind}" data-id="${it.id}" title="Edit">${esc(it.name)}</button>
     <span class="li-count${uses ? '' : ' zero'}" title="Bills, expenses and earnings">${count(uses, 'use')}</span>
     <div class="row-actions">${extra}
-      <button class="icon-btn sm" title="Move up" data-act="li-move" data-dir="-1" data-kind="${kind}" data-id="${it.id}" ${i === 0 ? 'disabled' : ''}>${ic('up')}</button>
-      <button class="icon-btn sm" title="Move down" data-act="li-move" data-dir="1" data-kind="${kind}" data-id="${it.id}" ${i === n - 1 ? 'disabled' : ''}>${ic('down')}</button>
       <button class="icon-btn sm" title="Edit" data-act="${kind === 'cat' ? 'li-edit' : 'ac-edit'}" data-kind="${kind}" data-id="${it.id}">${ic('edit')}</button>
       <button class="icon-btn sm del" title="${only ? 'You need at least one category' : 'Delete'}" data-act="li-del" data-kind="${kind}" data-id="${it.id}" ${only ? 'disabled' : ''}>${ic('trash')}</button>
     </div></div>`;
@@ -1411,7 +1504,7 @@ function listRow(kind, it, i, n, extra = '') {
 function viewLists() {
   const cats = state.lists.categories;
   return pageHead('Categories', 'How your bills and expenses are grouped', `<button class="btn dark" data-act="li-add" data-kind="cat">${ic('plus')}Add category</button>`) + `
-    <div class="card cat-list"><div class="li-list">${cats.map((c, i) => listRow('cat', c, i, cats.length)).join('')}</div></div>
+    <div class="card cat-list"><div class="li-list" data-kind="cat">${cats.map(c => listRow('cat', c, cats.length)).join('')}</div></div>
     <p class="hint" style="margin-top:24px">These are the choices in the Category menus. Renaming one updates every bill and expense that uses it.</p>`;
 }
 
@@ -1488,31 +1581,32 @@ itemForm.addEventListener('submit', ev => {
   toast(mode === 'edit' ? 'Saved' : `Added ${name}`);
 });
 
-function moveItem(kind, id, dir) {
-  const list = state.lists[LIST_KIND[kind].key], i = list.findIndex(x => x.id === id);
-  let j = i + dir; // accounts with and without a balance are shown apart, so step over the other kind
-  while (kind === 'acct' && list[i] && list[j] && hasBal(list[j]) !== hasBal(list[i])) j += dir;
+function moveWallet(id, dir) {
+  const list = state.lists.accounts, i = list.findIndex(x => x.id === id);
+  let j = i + dir; // wallets with and without a balance are shown apart, so step over the other kind
+  while (list[i] && list[j] && hasBal(list[j]) !== hasBal(list[i])) j += dir;
   if (i < 0 || j < 0 || j >= list.length) return;
   [list[i], list[j]] = [list[j], list[i]];
   save(); render();
-  $(`[data-act=li-move][data-id="${id}"][data-dir="${dir}"]`)?.focus();
 }
 
 // ---------------------------------------------------------------- spending
-// One-off purchases, logged from a quick-add bar and shown as one table per month (newest first).
+// One-off purchases, added in a pop-up and shown as one table per month (newest first).
 // They use the same Category and Paid-from lists as expenses, but never touch bills, totals or the calendar.
 const spendKey = s => s.date.slice(0, 7); // YYYY-MM
 const spendSum = list => round2(list.reduce((s, x) => s + x.amount, 0));
 const SPEND_SHOWN = 6; // months shown before "Show older"
-const spendUi = { cat: '', acct: '', date: '', all: false };
+const spendUi = { cat: '', acct: '', all: false };
 
 // ---- parts the Expenses and Earnings pages share
 const monthKey = d => toISO(d).slice(0, 7);
 const newestFirst = (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
-function vsLastMonth(thisT, lastT) {
+// the line under "Last month": green when the change is good news (spending less, earning more), red when it isn't
+function vsLastMonth(thisT, lastT, moreIsGood) {
   if (!lastT && !thisT) return '';
-  const diff = round2(thisT - lastT);
-  return `${diff > 0 ? '▲' : diff < 0 ? '▼' : ''} ${esc(money(Math.abs(diff)))} ${diff > 0 ? 'more' : diff < 0 ? 'less' : 'same'} this month`;
+  const diff = round2(thisT - lastT), more = diff > 0;
+  if (!diff) return 'Same as this month';
+  return `<span class="vs ${more === moreIsGood ? 'good' : 'bad'}"><i>${more ? '▲' : '▼'}</i> <b>${esc(money(Math.abs(diff)))} ${more ? 'more' : 'less'}</b></span> <span>this month</span>`;
 }
 // the four biggest groups of a month, as coloured tags
 function topPills(rows, groupOf, colorOf) {
@@ -1522,24 +1616,27 @@ function topPills(rows, groupOf, colorOf) {
     .map(([c, v]) => `<span class="cat-tag spend-cat" style="--cat:${colorOf(c)}" title="${esc(c)}: ${esc(money(v))}">${esc(c)} <b>${esc(moneyShort(v))}</b></span>`).join('');
 }
 const olderBtn = (n, act) => (n > 0 ? `<div style="text-align:center"><button class="btn sm" data-act="${act}">Show ${count(n, 'older month')}</button></div>` : '');
-function viewSpending() {
-  const cats = state.lists.categories;
-  if (!cats.some(c => c.name === spendUi.cat)) spendUi.cat = (cats.find(c => c.name === 'Other') || cats[0]).name;
-  if (spendUi.acct && ![...state.lists.accounts, ...state.cards].some(a => a.name === spendUi.acct)) spendUi.acct = '';
-  const t = today(), tISO = toISO(t);
-  const bar = `<form class="card spend-add" id="spendAdd" novalidate>
-    <div class="field sa-date"><label for="sa-date">Date</label><input id="sa-date" name="date" type="hidden" data-datepicker value="${esc(spendUi.date || tISO)}"></div>
-    <div class="field sa-item"><label for="sa-item">What did you buy?</label><input id="sa-item" name="item" maxlength="60" autocomplete="off" placeholder="e.g. Groceries, Coffee, Shoes"></div>
-    <div class="field sa-amt"><label for="sa-amt">Amount</label><input id="sa-amt" name="amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00"></div>
-    <div class="field sa-cat"><label for="sa-cat">Category</label><select id="sa-cat" name="category">${cats.map(c => `<option ${c.name === spendUi.cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
-    <div class="field sa-acct"><label for="sa-acct">Paid from <em>optional</em></label><select id="sa-acct" name="account">${acctOptions(spendUi.acct)}</select></div>
-    <button type="submit" class="btn dark sa-go">${ic('plus')}Log it</button>
-    <p class="form-error" id="spendAddErr" hidden></p>
-  </form>`;
-  const head = pageHead('Expenses', 'Things you bought, month by month');
+// their pop-up: Delete and Cancel when editing, "Save and add another" when adding
+function logModal(d, word, editing) {
+  $('h2', d).textContent = `${editing ? 'Edit' : 'Add'} ${word}`;
+  $('.btn.danger', d).hidden = $('.modal-foot [data-close]', d).hidden = !editing;
+  $('.log-again', d).hidden = editing;
+  $('.log-done', d).textContent = '';
+  $('.form-error', d).hidden = true;
+}
+// "Save and add another": say what was saved and clear the pop-up; the date, category and wallet stay
+function nextLog(d, first, what) {
+  const f = $('form', d).elements;
+  first.value = f.amount.value = f.note.value = '';
+  $('.form-error', d).hidden = true;
+  $('.log-done', d).textContent = `Saved ${what}`;
+  first.focus();
+}
+function viewSpending() {  const t = today(), tISO = toISO(t);
+  const add = `<button class="btn dark" data-act="sp-add">${ic('plus')}Add expense</button>`;
+  const head = pageHead('Expenses', 'Things you bought, month by month', state.spend.length ? add : '', state.spend.length ? 'chase' : '', state.spend.length > 0);
   const all = state.spend;
-  if (!all.length) return head + bar + `<div class="card empty"><div class="big">${ic('cart')}</div>
-    <h2>Nothing logged yet</h2><p>Type what you bought and how much, then press Enter. Each month gets its own table with a total.</p></div>`;
+  if (!all.length) return head + emptyPage('No Expenses Yet', 'Log the one-time things you buy, like groceries or gas. Each month gets its own total.', add);
 
   // ---- this month vs last month
   const thisK = monthKey(t), lastK = monthKey(new Date(t.getFullYear(), t.getMonth() - 1, 1));
@@ -1549,15 +1646,16 @@ function viewSpending() {
   const top = Object.entries(byCat).sort((a, b) => b[1] - a[1])[0];
   const stats = `<div class="grid stats">
     ${stat({ label: 'Spent this month', value: esc(money(thisT)), icon: 'cart', cls: 'yellow', badge: count(thisM.length, 'item') })}
-    ${stat({ label: 'Last month', value: esc(money(lastT)), sub: vsLastMonth(thisT, lastT), icon: 'calendar', badge: count(lastM.length, 'item') })}
+    ${stat({ label: 'Last month', value: esc(money(lastT)), sub: vsLastMonth(thisT, lastT, false), icon: 'calendar', badge: count(lastM.length, 'item') })}
     ${stat({ label: 'Per day this month', value: esc(money(thisT / t.getDate())), sub: `over ${count(t.getDate(), 'day')}`, icon: 'trend' })}
     ${stat({ label: 'Top category', value: top ? esc(top[0]) : '—', sub: top ? `${esc(money(top[1]))} this month` : 'Nothing this month', icon: 'tag' })}
   </div>`;
 
   // ---- one table per month, newest first
-  const found = all.filter(s => matchesSearch(s.item, s.category, s.account, s.note));
+  const cats = usedTypes(state.lists.categories.map(c => c.name), all.map(s => s.category));
+  const found = all.filter(s => (!ui.type || s.category === ui.type) && matchesSearch(s.item, s.category, s.account, s.note));
   const months = [...new Set(found.map(spendKey))].sort().reverse();
-  const shown = spendUi.all || ui.q.trim() ? months : months.slice(0, SPEND_SHOWN);
+  const shown = spendUi.all || logFiltered() ? months : months.slice(0, SPEND_SHOWN);
   const tables = shown.map(k => {
     // newest first; .reverse() first so items on the same day show the last one logged on top
     const rows = found.filter(s => spendKey(s) === k).reverse().sort(newestFirst);
@@ -1586,25 +1684,9 @@ function viewSpending() {
     </section>`;
   }).join('');
   const more = olderBtn(months.length - shown.length, 'sp-all');
-  return head + bar + stats + logSearch('Search expenses', found) + `<div class="month-list">${tables}${more}</div>`;
+  return head + stats + logSearch('Search expenses', found, cats) + `<div class="month-list">${tables}${more}</div>`;
 }
 
-function addSpend(ev) {
-  ev.preventDefault();
-  const f = ev.target.elements, err = errorIn('#spendAddErr');
-  const item = f.namedItem('item').value.trim(), amount = readAmt(f.amount), date = f.date.value;
-  if (!item) { err('Type what you bought.'); return f.namedItem('item').focus(); }
-  if (!(amount > 0)) { err('Enter how much it cost.'); return f.amount.focus(); }
-  if (!isISO(date)) return err('Pick the date.');
-  const s = { id: uid(), date, item, amount: round2(amount), category: f.category.value, account: f.account.value, note: '' };
-  state.spend.push(s);
-  ui.q = ''; // so the new one shows
-  Object.assign(spendUi, { cat: s.category, acct: s.account, date: date === toISO(today()) ? '' : date }); // keep the picks for the next one
-  f.namedItem('item').value = f.amount.value = '';
-  save(); render();
-  $('#sa-item')?.focus();
-  toast(`Logged ${item} · ${money(s.amount)}`, false, () => { state.spend = state.spend.filter(x => x !== s); save(); render(); });
-}
 function deleteSpend(id) {
   const i = state.spend.findIndex(x => x.id === id); if (i < 0) return;
   const [s] = state.spend.splice(i, 1);
@@ -1612,66 +1694,69 @@ function deleteSpend(id) {
   toast(`Deleted ${s.item}`, false, () => { state.spend.splice(i, 0, s); save(); render(); });
 }
 
-// ---- edit one purchase
+// ---- add / edit one purchase
 const spendModal = $('#spendModal'), spendForm = $('#spendForm');
-let spendEditing = null;
-function openSpend(id) {
-  const s = state.spend.find(x => x.id === id); if (!s) return;
+let spendEditing = null; // null = adding a new one
+function openSpend(id = null) {
+  const s = id ? state.spend.find(x => x.id === id) : null; if (id && !s) return;
   spendEditing = id;
   const f = spendForm.elements, cats = state.lists.categories.map(c => c.name);
-  if (!cats.includes(s.category)) cats.push(s.category);
-  f.category.innerHTML = cats.map(c => `<option ${c === s.category ? 'selected' : ''}>${esc(c)}</option>`).join('');
-  f.account.innerHTML = acctOptions(s.account);
-  f.namedItem('item').value = s.item; f.amount.value = s.amount; f.date.value = s.date; f.note.value = s.note;
-  $('#spendError').hidden = true;
+  // a new one starts with the category and wallet picked last time
+  let cat = s?.category ?? spendUi.cat, acct = s?.account ?? spendUi.acct;
+  if (s && !cats.includes(cat)) cats.push(cat);
+  if (!cats.includes(cat)) cat = cats.includes('Other') ? 'Other' : cats[0];
+  if (!s && ![...state.lists.accounts, ...state.cards].some(a => a.name === acct)) acct = '';
+  logModal(spendModal, 'expense', !!s);
+  f.category.innerHTML = cats.map(c => `<option ${c === cat ? 'selected' : ''}>${esc(c)}</option>`).join('');
+  f.account.innerHTML = acctOptions(acct);
+  f.namedItem('item').value = s?.item ?? ''; f.amount.value = s?.amount ?? ''; f.date.value = s?.date ?? toISO(today()); f.note.value = s?.note ?? '';
   Controls.refresh(spendForm);
   spendModal.showModal();
   f.namedItem('item').focus();
 }
-spendForm.addEventListener('submit', ev => {
-  ev.preventDefault();
-  const s = state.spend.find(x => x.id === spendEditing), f = spendForm.elements;
+function saveSpend(again = false) {
+  if (!spendModal.open) return; // already closing: Enter was pressed twice
+  const s = spendEditing && state.spend.find(x => x.id === spendEditing), f = spendForm.elements, name = f.namedItem('item');
   const err = errorIn('#spendError');
-  if (!s) return spendModal.close();
-  const item = f.namedItem('item').value.trim(), amount = readAmt(f.amount);
-  if (!item) return err('Type what you bought.');
-  if (!(amount > 0)) return err('Enter how much it cost.');
+  if (spendEditing && !s) return spendModal.close(); // deleted in another window
+  const item = name.value.trim(), amount = readAmt(f.amount);
+  if (!item) { err('Type what you bought.'); return name.focus(); }
+  if (!(amount > 0)) { err('Enter how much it cost.'); return f.amount.focus(); }
   if (!f.date.value) return err('Pick the date.');
-  Object.assign(s, { item, amount: round2(amount), date: f.date.value, category: f.category.value, account: f.account.value, note: f.note.value.trim() });
-  save(); spendModal.close(); render(); toast('Saved');
-});
+  const data = { item, amount: round2(amount), date: f.date.value, category: f.category.value, account: f.account.value, note: f.note.value.trim() };
+  if (s) {
+    Object.assign(s, data);
+    save(); spendModal.close(); render(); return toast('Saved');
+  }
+  const x = { id: uid(), ...data };
+  state.spend.push(x);
+  ui.q = ui.type = ''; // so the new one shows
+  Object.assign(spendUi, { cat: x.category, acct: x.account });
+  save(); render();
+  if (again) return nextLog(spendModal, name, `${item} · ${money(x.amount)}`);
+  spendModal.close();
+  toast(`Logged ${item} · ${money(x.amount)}`, false, () => { state.spend = state.spend.filter(y => y !== x); save(); render(); });
+}
+spendForm.addEventListener('submit', ev => { ev.preventDefault(); saveSpend(); });
+$('#spendAgain').addEventListener('click', () => saveSpend(true));
 $('#spendDel').addEventListener('click', () => { const id = spendEditing; spendModal.close(); deleteSpend(id); });
-
-// ---------------------------------------------------------------- earnings
 // Money coming in { id, date, source, amount, type, account, note }, one table per month like Expenses.
 // `type` is one of EARN_TYPES; `source` is free text (suggested from earlier entries); `account` = paid into.
 const EARN_TYPES = { Salary: '#62C08D', Freelance: '#A47BFF', 'Side job': '#FF7AC0', Bonus: '#FFC93C', Interest: '#5BA8FF', Refund: '#CFCFCF', Gift: '#FF7A5C', Other: '#B5B5B5' };
 const earnColor = t => EARN_TYPES[t] || EARN_TYPES.Other;
 const earnTag = t => `<span class="cat-tag" style="--cat:${earnColor(t)}">${esc(t)}</span>`;
 const EARN_SHOWN = 6;
-const earnUi = { type: 'Salary', acct: null, date: '', all: false };
+const earnUi = { type: 'Salary', acct: null, all: false };
 const earnInMonth = k => state.earn.filter(x => x.date.slice(0, 7) === k);
 const earnSources = () => [...new Set([...state.earn].reverse().map(x => x.source))].slice(0, 30);
 
 function viewEarnings() {
-  const accts = state.lists.accounts;
-  if (!EARN_TYPES[earnUi.type]) earnUi.type = 'Salary';
-  if (earnUi.acct && !accts.some(a => a.name === earnUi.acct)) earnUi.acct = null;
-  const pick = earnUi.acct ?? mainAcct()?.name ?? ''; // null = nothing picked yet, so use the default account
   const t = today(), tISO = toISO(t);
-  const bar = `<form class="card spend-add" id="earnAdd" novalidate>
-    <div class="field"><label for="ea-date">Date</label><input id="ea-date" name="date" type="hidden" data-datepicker value="${esc(earnUi.date || tISO)}"></div>
-    <div class="field"><label for="ea-src">Where from?</label><input id="ea-src" name="source" maxlength="60" autocomplete="off" list="ea-srcs" placeholder="e.g. Paycheck, Client project"><datalist id="ea-srcs">${earnSources().map(s => `<option value="${esc(s)}">`).join('')}</datalist></div>
-    <div class="field"><label for="ea-amt">Amount</label><input id="ea-amt" name="amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00"></div>
-    <div class="field"><label for="ea-type">Type</label><select id="ea-type" name="type">${Object.keys(EARN_TYPES).map(k => `<option ${k === earnUi.type ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></div>
-    <div class="field"><label for="ea-acct">Paid into <em>optional</em></label><select id="ea-acct" name="account">${acctOptions(pick, false)}</select></div>
-    <button type="submit" class="btn dark sa-go">${ic('plus')}Add it</button>
-    <p class="form-error" id="earnAddErr" hidden></p>
-  </form>`;
-  const head = pageHead('Earnings', 'Money you earned, month by month', `<button class="btn dark" data-act="pl-add">${ic('repeat')}Add repeating earning</button>`);
+  const add = `<button class="btn dark" data-act="er-add">${ic('plus')}Add earning</button>`, addPlan = `<button class="btn" data-act="pl-add">${ic('repeat')}Add repeating earning</button>`;
+  const any = state.earn.length + state.plans.length > 0;
+  const head = pageHead('Earnings', 'Money you earned, month by month', any ? addPlan + add : '', any ? 'rejoice' : '', any);
   const all = state.earn, plans = planCard();
-  if (!all.length && !plans) return head + bar + `<div class="card empty"><div class="big">${ic('cash')}</div>
-    <h2>No earnings yet</h2><p>Type where the money came from and how much, then press Enter. Each month gets its own table with a total. For a salary or anything else that repeats, use <b>Add repeating earning</b>.</p></div>`;
+  if (!any) return head + emptyPage('No Earnings Yet', 'Log the money that comes in. If you get a regular salary, add it once and RECUR keeps track of every payday.', add + addPlan);
 
   // ---- this month vs last month, and what's left after bills and expenses
   const thisK = monthKey(t), lastK = monthKey(new Date(t.getFullYear(), t.getMonth() - 1, 1));
@@ -1681,16 +1766,17 @@ function viewEarnings() {
   const out = round2(sumOf(billList) + spendSum(state.spend.filter(s => spendKey(s) === thisK))), due = sumOf(expected(first, endOfMonth(t))), left = round2(thisT + due - out);
   const est = anyEstimate(billList) ? '~' : '';
   const stats = `<div class="grid stats">
-    ${stat({ label: 'Earned this month', value: esc(money(thisT)), sub: due ? `${esc(money(due))} still expected` : '', icon: 'cash', cls: 'yellow', badge: `${thisM.length} entr${thisM.length === 1 ? 'y' : 'ies'}` })}
-    ${stat({ label: 'Last month', value: esc(money(lastT)), sub: vsLastMonth(thisT, lastT), icon: 'calendar', badge: `${lastM.length} entr${lastM.length === 1 ? 'y' : 'ies'}` })}
+    ${stat({ label: 'Earned this month', value: esc(money(thisT)), sub: due ? `${esc(money(due))} still expected` : '', icon: 'cash', cls: 'yellow', badge: count(thisM.length, 'item') })}
+    ${stat({ label: 'Last month', value: esc(money(lastT)), sub: vsLastMonth(thisT, lastT, true), icon: 'calendar', badge: count(lastM.length, 'item') })}
     ${stat({ label: 'Going out this month', value: `${est}${esc(money(out))}`, sub: 'Bills + expenses', icon: 'cart' })}
     ${stat({ label: 'Left over this month', value: `<span class="${left < 0 ? 'neg-amt' : ''}">${est}${esc(money(left))}</span>`, sub: due ? "Counts what's still expected" : left < 0 ? 'More out than in so far' : 'Earned minus going out', icon: 'wallet' })}
   </div>`;
 
   // ---- one table per month, newest first
-  const found = all.filter(x => matchesSearch(x.source, x.type, x.account, x.note));
+  const types = usedTypes(Object.keys(EARN_TYPES), all.map(x => x.type));
+  const found = all.filter(x => (!ui.type || x.type === ui.type) && matchesSearch(x.source, x.type, x.account, x.note));
   const months = [...new Set(found.map(spendKey))].sort().reverse();
-  const shown = earnUi.all || ui.q.trim() ? months : months.slice(0, EARN_SHOWN);
+  const shown = earnUi.all || logFiltered() ? months : months.slice(0, EARN_SHOWN);
   const tables = shown.map(k => {
     const rows = found.filter(x => spendKey(x) === k).reverse().sort(newestFirst);
     const total = spendSum(rows), [y, m] = k.split('-').map(Number), mFirst = new Date(y, m - 1, 1);
@@ -1700,11 +1786,11 @@ function viewEarnings() {
         <h3>${esc(mFirst.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</h3>
         ${k === thisK ? '<span class="pill now-pill">This month</span>' : ''}
         <span class="grow"></span>
-        <span class="mstat">Entries <b>${rows.length}</b></span>
+        <span class="mstat">Items <b>${rows.length}</b></span>
         <span class="mstat paid">Earned <b>${esc(money(total))}</b></span>
       </div>
       <div class="spend-cats">${pills}</div>
-      <div class="table-wrap"><table class="tbl spend-tbl"><thead><tr><th>Date</th><th>Where from</th><th>Type</th><th>Paid into</th><th style="text-align:right">Amount</th><th style="text-align:right">Actions</th></tr></thead>
+      <div class="table-wrap"><table class="tbl spend-tbl"><thead><tr><th>Date</th><th>Where from</th><th>Category</th><th>Paid into</th><th style="text-align:right">Amount</th><th style="text-align:right">Actions</th></tr></thead>
       <tbody>${rows.map(x => `<tr${x.date === tISO ? ' class="is-today"' : ''}>
         <td class="mono">${esc(fromISO(x.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))}</td>
         <td><div class="nm">${esc(x.source)}</div>${x.note ? `<div class="nt" title="${esc(x.note)}">${esc(x.note)}</div>` : ''}</td>
@@ -1714,11 +1800,11 @@ function viewEarnings() {
         <td><div class="row-actions">
           <button class="icon-btn sm" title="Edit" data-act="er-edit" data-id="${x.id}">${ic('edit')}</button>
           <button class="icon-btn sm del" title="Delete" data-act="er-del" data-id="${x.id}">${ic('trash')}</button></div></td></tr>`).join('')}</tbody></table></div>
-      <div class="tfoot-sum"><span>${rows.length} entr${rows.length === 1 ? 'y' : 'ies'}</span><span>Total earned <b>${esc(money(total))}</b></span></div>
+      <div class="tfoot-sum"><span>${count(rows.length, 'item')}</span><span>Total earned <b>${esc(money(total))}</b></span></div>
     </section>`;
   }).join('');
   const more = olderBtn(months.length - shown.length, 'er-all');
-  return head + bar + stats + plans + (all.length ? logSearch('Search earnings', found) : '') + `<div class="month-list">${tables}${more}</div>`;
+  return head + stats + plans + (all.length ? logSearch('Search earnings', found, types) : '') + `<div class="month-list">${tables}${more}</div>`;
 }
 
 // ---- repeating earnings: automatic (added by itself) or manual (marked received), like autopay and manual bills
@@ -1752,7 +1838,7 @@ function planMenu(el) {
     { label: 'Edit', icon: ic('edit'), run: () => openPlan(p.id) },
     { label: d ? `Skip ${fmtShort(d)}` : 'Skip', icon: ic('right'), disabled: !d, run: () => skipPlan(p.id, toISO(d)) },
     { label: p.active ? 'Pause' : 'Resume', icon: ic(p.active ? 'pause' : 'play'), run: () => togglePause(p.id) },
-    { label: 'Delete', icon: ic('trash'), run: () => deletePlan(p.id) },
+    { label: 'Delete', icon: ic('trash'), danger: true, run: () => deletePlan(p.id) },
   ]);
 }
 // a payday with no pay: it's done, without an entry
@@ -1859,22 +1945,6 @@ function tellPlans() {
   if (l.length) toast(l.length === 1 ? `${l[0].source} added to Earnings · ${money(l[0].amount)}` : `${l.length} repeating earnings added · ${money(spendSum(l))}`, false, null, 6000);
 }
 
-function addEarn(ev) {
-  ev.preventDefault();
-  const f = ev.target.elements, err = errorIn('#earnAddErr');
-  const source = f.source.value.trim(), amount = readAmt(f.amount), date = f.date.value;
-  if (!source) { err('Type where the money came from.'); return f.source.focus(); }
-  if (!(amount > 0)) { err('Enter how much you earned.'); return f.amount.focus(); }
-  if (!isISO(date)) return err('Pick the date.');
-  const x = { id: uid(), date, source, amount: round2(amount), type: f.type.value, account: f.account.value, note: '' };
-  state.earn.push(x);
-  ui.q = '';
-  Object.assign(earnUi, { type: x.type, acct: x.account, date: date === toISO(today()) ? '' : date });
-  f.source.value = f.amount.value = '';
-  save(); render();
-  $('#ea-src')?.focus();
-  toast(`Added ${source} · ${money(x.amount)}${x.account ? ` to ${x.account}` : ''}`, false, () => { state.earn = state.earn.filter(y => y !== x); save(); render(); });
-}
 function deleteEarn(id) {
   const i = state.earn.findIndex(x => x.id === id); if (i < 0) return;
   const [x] = state.earn.splice(i, 1);
@@ -1885,36 +1955,51 @@ function deleteEarn(id) {
   toast(`Deleted ${x.source}${back ? `. ${fmtShort(fromISO(x.due))} is waiting again` : ''}`, false, () => { state.earn.splice(i, 0, x); if (back) paidMap(p)[x.due] = back; save(); render(); });
 }
 
-// ---- edit one earning
+// ---- add / edit one earning
 const earnModal = $('#earnModal'), earnForm = $('#earnForm');
-let earnEditing = null;
-function openEarn(id) {
-  const x = state.earn.find(y => y.id === id); if (!x) return;
+let earnEditing = null; // null = adding a new one
+function openEarn(id = null) {
+  const x = id ? state.earn.find(y => y.id === id) : null; if (id && !x) return;
   earnEditing = id;
-  const f = earnForm.elements;
-  f.type.innerHTML = Object.keys(EARN_TYPES).map(k => `<option ${k === x.type ? 'selected' : ''}>${esc(k)}</option>`).join('');
-  f.account.innerHTML = acctOptions(x.account, false);
-  f.source.value = x.source; f.amount.value = x.amount; f.date.value = x.date; f.note.value = x.note;
-  $('#earnError').hidden = true;
+  const f = earnForm.elements, type = x?.type ?? earnUi.type;
+  // a new one starts with the type and wallet picked last time (null = nothing picked yet: the main wallet)
+  if (earnUi.acct && !state.lists.accounts.some(a => a.name === earnUi.acct)) earnUi.acct = null;
+  logModal(earnModal, 'earning', !!x);
+  f.type.innerHTML = Object.keys(EARN_TYPES).map(k => `<option ${k === type ? 'selected' : ''}>${esc(k)}</option>`).join('');
+  f.account.innerHTML = acctOptions(x?.account ?? earnUi.acct ?? mainAcct()?.name ?? '', false);
+  fillSources();
+  f.source.value = x?.source ?? ''; f.amount.value = x?.amount ?? ''; f.date.value = x?.date ?? toISO(today()); f.note.value = x?.note ?? '';
   Controls.refresh(earnForm);
   earnModal.showModal();
   f.source.focus();
 }
-earnForm.addEventListener('submit', ev => {
-  ev.preventDefault();
-  const x = state.earn.find(y => y.id === earnEditing), f = earnForm.elements;
+const fillSources = () => { $('#e-srcs').innerHTML = earnSources().map(s => `<option value="${esc(s)}">`).join(''); };
+function saveEarn(again = false) {
+  if (!earnModal.open) return; // already closing: Enter was pressed twice
+  const x = earnEditing && state.earn.find(y => y.id === earnEditing), f = earnForm.elements;
   const err = errorIn('#earnError');
-  if (!x) return earnModal.close();
+  if (earnEditing && !x) return earnModal.close(); // deleted in another window
   const source = f.source.value.trim(), amount = readAmt(f.amount);
-  if (!source) return err('Type where the money came from.');
-  if (!(amount > 0)) return err('Enter how much you earned.');
+  if (!source) { err('Type where the money came from.'); return f.source.focus(); }
+  if (!(amount > 0)) { err('Enter how much you earned.'); return f.amount.focus(); }
   if (!f.date.value) return err('Pick the date.');
-  Object.assign(x, { source, amount: round2(amount), date: f.date.value, type: f.type.value, account: f.account.value, note: f.note.value.trim() });
-  save(); earnModal.close(); render(); toast('Saved');
-});
+  const data = { source, amount: round2(amount), date: f.date.value, type: f.type.value, account: f.account.value, note: f.note.value.trim() };
+  if (x) {
+    Object.assign(x, data);
+    save(); earnModal.close(); render(); return toast('Saved');
+  }
+  const e = { id: uid(), ...data };
+  state.earn.push(e);
+  ui.q = ui.type = '';
+  Object.assign(earnUi, { type: e.type, acct: e.account });
+  save(); render();
+  if (again) { fillSources(); return nextLog(earnModal, f.source, `${source} · ${money(e.amount)}`); }
+  earnModal.close();
+  toast(`Added ${source} · ${money(e.amount)}${e.account ? ` to ${e.account}` : ''}`, false, () => { state.earn = state.earn.filter(y => y !== e); save(); render(); });
+}
+earnForm.addEventListener('submit', ev => { ev.preventDefault(); saveEarn(); });
+$('#earnAgain').addEventListener('click', () => saveEarn(true));
 $('#earnDel').addEventListener('click', () => { const id = earnEditing; earnModal.close(); deleteEarn(id); });
-
-// ---------------------------------------------------------------- accounts
 // Accounts with a balance: earnings go in; expenses, paid bills and card payments come out.
 // "Update balance" records the real figure from the bank. See cleanChecks() for how it's stored.
 const hasBal = a => !!a.checks?.length;
@@ -1962,15 +2047,12 @@ function ledger(a, upto = toISO(today())) {
 function viewAccounts() {
   const add = `<button class="btn dark" data-act="ac-add">${ic('plus')}Add wallet</button>`;
   const list = balAccts();
-  const head = pageHead('Wallets', "What's in each wallet", (list.length > 1 ? `<button class="btn" data-act="mv-add">${ic('repeat')}Transfer</button>` : '') + add);
+  const head = pageHead('Wallets', "What's in each wallet", (list.length > 1 ? `<button class="btn" data-act="mv-add">${ic('repeat')}Transfer</button>` : '') + (list.length ? add : ''), '', list.length > 0);
   const others = state.lists.accounts.filter(a => !hasBal(a));
   const setup = others.length ? `<div class="card ac-others"><div class="card-head"><div><h3>No Balance Set</h3><div class="sub">You can pay from these, but RECUR doesn't track what's in them</div></div></div>
-    <div class="li-list">${others.map((a, i) => listRow('acct', a, i, others.length, `
+    <div class="li-list" data-kind="acct">${others.map(a => listRow('acct', a, others.length, `
       <button class="btn sm" data-act="ac-add" data-id="${a.id}">${ic('plus')}Set balance</button>`)).join('')}</div></div>` : '';
-  if (!list.length) return head + `<div class="card empty"><div class="big">${ic('wallet')}</div>
-    <h2>No wallets yet</h2>
-    <p>Add a wallet, like a bank account, e-wallet or cash, and what's in it now. Earnings paid into it add up; expenses, paid bills and card payments come off. If it ever differs from your bank, update the balance and RECUR logs the change.</p>
-    <div class="acts">${add}</div></div>${setup ? `<div style="margin-top:24px">${setup}</div>` : ''}`;
+  if (!list.length) return head + `${emptyPage('No Wallets Yet', 'Add a bank account, e-wallet or cash. The balance follows what you log as money comes in and goes out.', add)}${setup ? `<div style="margin-top:24px">${setup}</div>` : ''}`;
 
   const k = toISO(today()).slice(0, 7), books = list.map(a => ({ a, ...ledger(a) }));
   const moved = (rows, sign, moves = true) => round2(rows.filter(r => !r.check && (moves || !r.move) && r.date.slice(0, 7) === k && r.amount * sign > 0).reduce((s, r) => s + r.amount, 0));
@@ -1986,10 +2068,10 @@ function viewAccounts() {
     ${stat({ label: 'No wallet picked', value: String(no), sub: no ? parts.join(', ') :'Everything is counted', icon: 'alert' })}
   </div>`;
   const tiles = books.map(({ a, rows, bal, est }) => {
-    const { bg, fg } = tagColors(defaultColor(a.name)), checks = rows.filter(r => r.check), last = checks[checks.length - 1];
+    const checks = rows.filter(r => r.check), last = checks[checks.length - 1];
     const what = checks.length === 1 ? 'first set' : last.amount ? plusMoney(last.amount) : 'matched';
     return `<article class="card cc">
-      <div class="cc-face" style="background:${bg};color:${fg}">
+      <div class="cc-face" style="--cat:${tagColors(defaultColor(a.name)).bg}">
         <div class="cc-top"><span class="cc-name" title="${esc(a.name)}">${esc(a.name)}</span>${a.main ? '<span class="ac-main">Default</span>' : ''}</div>
         <div class="cc-lbl">Balance</div>
         <div class="cc-owed" style="--n:${money(bal).length + 1}">${est ? '~' : ''}${esc(money(bal))}</div>
@@ -2014,9 +2096,9 @@ function acctMenu(el) {
   const list = balAccts(), i = list.indexOf(a);
   Controls.menu(el, [
     { label: 'Edit wallet', icon: ic('edit'), run: () => openAcct(a.id, true) },
-    { label: 'Move earlier', icon: ic('up'), disabled: i === 0, run: () => moveItem('acct', a.id, -1) },
-    { label: 'Move later', icon: ic('down'), disabled: i === list.length - 1, run: () => moveItem('acct', a.id, 1) },
-    { label: 'Delete wallet', icon: ic('trash'), run: () => openItem('acct', 'delete', a) },
+    { label: 'Move earlier', icon: ic('up'), disabled: i === 0, run: () => moveWallet(a.id, -1) },
+    { label: 'Move later', icon: ic('down'), disabled: i === list.length - 1, run: () => moveWallet(a.id, 1) },
+    { label: 'Delete wallet', icon: ic('trash'), danger: true, run: () => openItem('acct', 'delete', a) },
   ]);
 }
 
@@ -2288,11 +2370,8 @@ const ccOwedText = n => (n < 0 ? `${money(-n)} credit` : money(n));
 
 function viewCards() {
   const add = `<button class="btn dark" data-act="cc-add">${ic('plus')}Add card</button>`;
-  const head = pageHead('Credit Cards', 'What you owe, your limits &amp; payments', add);
-  if (!state.cards.length) return head + `<div class="card empty"><div class="big">${ic('card')}</div>
-    <h2>No credit cards yet</h2>
-    <p>Add a card to keep track of what you owe, how much of its limit you're using, and every payment you make. RECUR reminds you before each monthly due date.</p>
-    <div class="acts">${add}</div></div>`;
+  const head = pageHead('Credit Cards', 'What you owe, your limits &amp; payments', state.cards.length ? add : '', '', state.cards.length > 0);
+  if (!state.cards.length) return head + emptyPage('No Credit Cards Yet', 'Keep track of what you owe, how much of your limit is used, and when your next payment is due.', add);
 
   const t = today(), cards = state.cards;
   const owed = cards.reduce((s, c) => s + Math.max(0, c.balance), 0), limit = cards.reduce((s, c) => s + c.limit, 0);
@@ -2318,10 +2397,10 @@ function viewCards() {
 }
 
 function ccTile(c) {
-  const s = ccStatus(c), u = ccUsed(c), pct = Math.round(u * 100), last = ccLast(c), upd = (c.updates || []).slice().sort(byNewest)[0], { bg, fg } = tagColors(c.color);
+  const s = ccStatus(c), u = ccUsed(c), pct = Math.round(u * 100), last = ccLast(c), upd = (c.updates || []).slice().sort(byNewest)[0];
   const over = c.limit > 0 && c.balance > c.limit;
   return `<article class="card cc${s.late ? ' is-late' : ''}">
-    <div class="cc-face" style="background:${bg};color:${fg}">
+    <div class="cc-face" style="--cat:${tagColors(c.color).bg}">
       <div class="cc-top"><span class="cc-name" title="${esc(c.name)}">${esc(c.name)}</span><span class="cc-chip" aria-hidden="true"></span></div>
       <div class="cc-lbl">${c.balance < 0 ? 'In credit' : 'Owed'}</div>
       <div class="cc-owed" style="--n:${money(Math.abs(c.balance)).length}">${esc(money(Math.abs(c.balance)))}</div>
@@ -2586,13 +2665,9 @@ const noteById = id => state.notes.find(n => n.id === id);
 const noteCheckIdx = n => n.cols.findIndex(c => c.type === 'check');
 
 function viewNotes() {
-  const head = pageHead('Notes', 'Lists that stay off the calendar', `<button class="btn dark" data-act="note-new">${ic('plus')}New note</button>`);
-  if (!state.notes.length) return head + `<div class="card empty">
-      ${TOCK_WRITE}
-      <h2>No notes yet</h2>
-      <p>Jot down one-off costs — groceries, a trip budget, a wishlist, money a friend owes you. Notes don't show up in your calendar, totals or exports.</p>
-      <button class="btn dark" data-act="note-new">${ic('plus')}New note</button>
-    </div>`;
+  const add = `<button class="btn dark" data-act="note-new">${ic('plus')}New note</button>`;
+  const head = pageHead('Notes', 'Lists that stay off the calendar', state.notes.length ? add : '', '', state.notes.length > 0);
+  if (!state.notes.length) return head + emptyPage('No Notes Yet', "For lists that aren't bills, like shopping or a trip budget. Notes never change your totals.", add);
   return head + `<div class="notes-grid">${state.notes.map(noteCard).join('')}</div>`;
 }
 
@@ -2681,7 +2756,7 @@ function noteMenu(el) {
     state.notes.splice(i + 1, 0, { ...structuredClone(n), id: uid(), title: `${n.title || 'Untitled note'} (copy)`, rows: n.rows.map(r => ({ id: uid(), cells: [...r.cells] })) });
     save(); render(); toast('Note duplicated');
   } });
-  items.push({ label: 'Delete note', icon: ic('trash'), run: () => {
+  items.push({ label: 'Delete note', icon: ic('trash'), danger: true, run: () => {
     const i = state.notes.indexOf(n);
     state.notes.splice(i, 1); save(); render();
     toast(`Deleted ${n.title || 'note'}`, false, () => { state.notes.splice(i, 0, n); save(); render(); });
@@ -2743,6 +2818,7 @@ function drawNoteCols() {
   $('#noteColsAct').innerHTML = `${open ? 'Done' : 'Change'}${ic(open ? 'up' : 'down')}`;
   $('#noteColsEdit').hidden = !open;
   $('#noteCols').innerHTML = cols.map((c, i) => `<div class="col-row">
+      ${gripBtn(colName(c, i))}
       <input value="${esc(c.name)}" maxlength="24" placeholder="Column ${i + 1}" aria-label="Column ${i + 1} name" autocomplete="off">
       <select aria-label="Column ${i + 1} type">${Object.entries(NOTE_TYPES).map(([k, l]) => `<option value="${k}"${k === c.type ? ' selected' : ''}>${l}</option>`).join('')}</select>
       <button type="button" class="icon-btn del" data-col-del="${i}" title="Remove column" aria-label="Remove ${esc(colName(c, i))}"${cols.length <= NOTE_MIN ? ' disabled' : ''}>${ic('trash')}</button>
@@ -2758,6 +2834,14 @@ $('#noteCols').addEventListener('click', ev => {
   const b = ev.target.closest('[data-col-del]'); if (!b) return;
   syncNoteCols(); noteCtx.cols.splice(+b.dataset.colDel, 1); drawNoteCols();
   $('#noteColAdd').focus();
+});
+// drag a column to change the order. The note preview follows along.
+let colsBefore = null;
+const putCol = (from, to) => { noteCtx.cols = reorder(colsBefore, from, to); };
+dragSort($('#noteCols'), '#noteCols', {
+  start() { syncNoteCols(); colsBefore = noteCtx.cols; },
+  over(from, to) { putCol(from, to); drawNotePreview(); },
+  done(from, to) { putCol(from, to); drawNoteCols(); $$('#noteCols .grip')[to]?.focus(); },
 });
 $('#noteColAdd').addEventListener('click', () => {
   syncNoteCols(); noteCtx.cols.push({ name: '', type: 'text' }); drawNoteCols();
@@ -2912,7 +2996,7 @@ function renderNextUp() {
 const modal = $('#modal'), form = $('#expForm');
 let editingId = null;
 
-function openForm(id = null) {
+function openForm(id = null, start = '') {
   editingId = id;
   const e = id ? billById(id) : null;
   $('#modalTitle').textContent = e ? 'Edit bill' : 'Add bill';
@@ -2922,7 +3006,7 @@ function openForm(id = null) {
   form.elements.name.value = e?.name ?? '';
   form.amount.value = e?.amount ?? '';
   form.freq.value = e?.freq ?? 'monthly';
-  form.start.value = e?.start ?? toISO(today());
+  form.start.value = e?.start ?? (start || toISO(today()));
   form.end.value = e?.end ?? '';
   const cats = state.lists.categories;
   fillListSelect('cat', e?.category ?? (cats.find(c => c.name === 'Other') || cats[0]).name);
@@ -3053,6 +3137,114 @@ const TOCK_PEEK = '<svg class="tock-peek" viewBox="-150 -240 300 240" width="144
 Tock.play($('.tock'), 'sit', $('.next-wrap'));
 // each time a modal opens: start Tock from the beginning, and hide him if there isn't room above the modal
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+// ---------------------------------------------------------------- guided tour
+// The ? beside the page title lights up one section at a time and says what it's for.
+const TOURS = {
+  overview: [
+    ['.ov-month', 'Your Month at a Glance', "What you've earned and what's going out this month. The big number is what's left over, or how much you're short."],
+    ['.ov-at', 'Needs Attention', 'Check here first. It lists anything overdue or due soon.'],
+    ['.ov-up', 'Upcoming Bills', "What's due in the next 30 days. Click Mark paid once you've paid a bill."],
+    ['.ov-bal', 'Balance Check', "Shows if your money covers what's coming up. Check one wallet, or all of them together."],
+    ['.ov-trend', 'Month by Month', 'Compare your bills, expenses and earnings. Later months show what you already have planned.'],
+  ],
+  expenses: [ // the Bills page
+    ['.head-actions .btn.dark', 'Add a Bill', 'Anything you pay again and again, like rent, internet or subscriptions.'],
+    ['.seg', 'Three Ways to Look', 'By Month shows receipts, Calendar shows dates, and All Bills is one simple list.'],
+    ['.bill-summary', "What's Left to Pay", "The total for these months, what you've paid, and what's still left."],
+    ['.ticket:not(.st-paid)', 'One Receipt per Bill', "Click Mark paid once you've paid it. The buttons beside it let you check past payments or edit the bill."],
+  ],
+  spending: [ // the Expenses page
+    ['.head-actions .btn.dark', 'Add an Expense', 'For one-time buys, like groceries or gas. Things that repeat go on the Bills page.'],
+    ['.stats', 'Your Spending at a Glance', "What you've spent this month, and how it compares with last month."],
+    ['.toolbar', 'Find an Expense', 'Search by name, or pick a category to see only those.'],
+    ['.spend-month', 'Month by Month', 'Everything you bought, grouped by month. Use the pencil to edit and the trash to delete.'],
+  ],
+  earnings: [
+    ['.head-actions', 'Add What You Earn', 'Use Add earning for one-time money, and Add repeating earning for regular pay.'],
+    ['.stats', 'Your Earnings at a Glance', "What you've earned, what's going out, and what's left over this month."],
+    ['.plan-card', 'Repeating Earnings', "Your regular pay and when it's coming next. Click Mark received when it arrives."],
+    ['.spend-month', 'Month by Month', 'Everything you earned, grouped by month. Use the pencil to edit and the trash to delete.'],
+  ],
+  notes: [
+    ['.head-actions .btn.dark', 'Make a Note', 'For lists that are not bills, like shopping or planned costs. Notes never change your totals.'],
+    ['.note', 'Fill It In', 'Click any box to type. It saves by itself, and amounts add up at the bottom.'],
+  ],
+  accounts: [ // the Wallets page
+    ['.head-actions .btn.dark', 'Add a Wallet', 'A bank account, e-wallet or cash, and how much is in it.'],
+    ['.stats', 'All Your Money', 'The total across your wallets, and what came in and went out this month.'],
+    ['.card.cc', 'Keep It Up to Date', 'If this ever differs from your real balance, click Update balance. RECUR logs the change.'],
+  ],
+  cards: [
+    ['.head-actions .btn.dark', 'Add a Card', 'Its limit, what you owe on it, and when payment is due.'],
+    ['.stats', 'What You Owe', 'The total on all your cards, how much credit is left, and your next payment.'],
+    ['.card.cc', 'Each Card', "See how much of the limit is used and when to pay. Click Log payment once you've paid."],
+  ],
+};
+const tourEl = sel => $(sel, $('#view'));
+const tourDlg = $('#tour');
+let tourCtx = null; // { steps: the sections on the page now, i, frame }
+
+function openTour() {
+  const steps = (TOURS[ui.view] || []).filter(([sel]) => tourEl(sel)); // only what's on the page now
+  if (!steps.length) return;
+  cancelAnimationFrame(tourCtx?.frame);
+  tourCtx = { steps, i: 0, frame: 0 };
+  tourDlg.showModal();
+  tourStep(0);
+  tourFollow();
+}
+const TOUR_EDGE = 24, TOUR_GAP = 20; // from the window's edge, and from the section
+// the side with room for the box, if there is one
+const tourBeside = r => { const w = $('.tour-box').offsetWidth + TOUR_GAP + TOUR_EDGE; return r.right + w <= innerWidth ? 'right' : r.left >= w ? 'left' : ''; };
+function tourStep(i) {
+  const { steps } = tourCtx; if (i < 0) return;
+  if (i >= steps.length) return tourDlg.close();
+  tourCtx.i = i;
+  const [sel, title, text] = steps[i], view = $('#view'), r = tourEl(sel).getBoundingClientRect();
+  $('#tourN').textContent = `${i + 1} of ${steps.length}`;
+  $('#tourTitle').textContent = title;
+  $('#tourText').textContent = text;
+  $('#tourBack').hidden = i === 0;
+  $('#tourSkip').hidden = i === steps.length - 1;
+  $('#tourNext').textContent = i === steps.length - 1 ? 'Done' : 'Next';
+  $('#tourNext').focus();
+  // bring the whole section into view if it isn't yet, with room for the box when that goes under it
+  const top = $('.topbar').getBoundingClientRect().bottom + TOUR_EDGE, room = innerHeight - top;
+  const need = r.height + TOUR_EDGE + (tourBeside(r) ? 0 : $('.tour-box').offsetHeight + TOUR_GAP);
+  if (r.top < top || r.top + need > innerHeight) view.scrollTo({ top: view.scrollTop + r.top - top - Math.max(0, room - need) / 2, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+}
+// keeps the light and the box on the section while the page scrolls, the window changes size or the page redraws
+function tourFollow() {
+  if (!tourCtx) return;
+  const el = tourEl(tourCtx.steps[tourCtx.i][0]);
+  if (!el) return tourDlg.close();
+  const r = el.getBoundingClientRect(), spot = $('.tour-spot'), box = $('.tour-box'), arrow = $('.tour-arrow');
+  const w = box.offsetWidth, h = box.offsetHeight, side = tourBeside(r);
+  // with the box under it, a tall section is lit only as far down as leaves room for the box
+  const bottom = Math.min(r.bottom, innerHeight - TOUR_EDGE - (side ? 0 : h + TOUR_GAP));
+  Object.assign(spot.style, { left: `${r.left - 4}px`, top: `${r.top - 4}px`, width: `${r.width + 8}px`, height: `${Math.max(0, bottom - r.top) + 8}px` });
+  const x = side === 'right' ? r.right + TOUR_GAP : side ? r.left - TOUR_GAP - w : r.left + (r.width - w) / 2, y = side ? r.top + Math.min(16, r.height / 2 - 36) : bottom + TOUR_GAP; // a small button: arrow at its middle
+  const left = Math.max(TOUR_EDGE, Math.min(x, innerWidth - w - TOUR_EDGE));
+  box.style.left = `${left}px`;
+  box.style.top = `${Math.max(TOUR_EDGE, Math.min(y, innerHeight - h - TOUR_EDGE))}px`;
+  arrow.className = `tour-arrow ${side || 'below'}`;
+  arrow.style.left = side ? '' : `${Math.max(20, Math.min(r.left + r.width / 2 - left - 8, w - 36))}px`; // under the section, even when the box had to shift
+  tourCtx.frame = requestAnimationFrame(tourFollow);
+}
+$('#tourNext').addEventListener('click', () => tourStep(tourCtx.i + 1));
+$('#tourBack').addEventListener('click', () => tourStep(tourCtx.i - 1));
+$('#tourSkip').addEventListener('click', () => tourDlg.close());
+tourDlg.addEventListener('keydown', ev => {
+  const dir = { ArrowRight: 1, ArrowLeft: -1 }[ev.key]; if (!dir || !tourCtx) return;
+  ev.preventDefault(); tourStep(Math.min(tourCtx.i + dir, tourCtx.steps.length - 1)); // only Done ends it
+});
+tourDlg.addEventListener('close', () => {
+  if (tourDlg.open) return; // already opened again
+  cancelAnimationFrame(tourCtx?.frame); tourCtx = null;
+  $('#view').scrollTo({ top: 0, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+  $('.tour-btn')?.focus({ preventScroll: true });
+});
 function tockRoom(d) {
   // the bounce-in starts scaled down, so measure the top edge at full size (it scales about its centre)
   const r = d.getBoundingClientRect();
@@ -3361,7 +3553,7 @@ function toast(msg, warn = false, undo = null, ms = undo ? 5000 : 2600) {
 
 // ---------------------------------------------------------------- events
 function go(view) {
-  ui.q = ''; // a search ends when you go somewhere
+  ui.q = ui.type = ''; // a search ends when you go somewhere
   if (view === 'calendar') { view = 'expenses'; ui.exView = 'calendar'; } // the calendar is a tab on the Bills page
   ui.view = view; render(); $('#view').scrollTop = 0; showBell(false);
 }
@@ -3374,19 +3566,21 @@ document.addEventListener('click', ev => {
   const el = ev.target.closest('[data-act]');
   if (!el) return;
   const { act, id } = el.dataset;
-  if (act === 'add') openForm();
+  if (act === 'add') openForm(null, el.dataset.date);
   else if (act === 'edit') openForm(id);
-  else if (act === 'delete') askDelete(id);
   else if (act === 'pay') payOrAsk(id, el.dataset.date);
   else if (act === 'set-amt') { const e = billById(id); if (e) openAmount(e, el.dataset.date, 'set'); }
   else if (act === 'chip') chipMenu(el);
+  else if (act === 'bill-menu') billMenu(el);
   else if (act === 'history') openHistory(id);
   else if (act === 'hist-all') { histCtx.all = true; drawHistory(); }
-  else if (act === 'toggle') togglePause(id);
   else if (act === 'go') go(el.dataset.view);
+  else if (act === 'tour') openTour();
+  else if (act === 'sp-add') openSpend();
   else if (act === 'sp-edit') openSpend(id);
   else if (act === 'sp-del') deleteSpend(id);
   else if (act === 'sp-all') { spendUi.all = true; render(); }
+  else if (act === 'er-add') openEarn();
   else if (act === 'er-edit') openEarn(id);
   else if (act === 'er-del') deleteEarn(id);
   else if (act === 'er-all') { earnUi.all = true; render(); }
@@ -3429,7 +3623,6 @@ document.addEventListener('click', ev => {
     const kind = el.dataset.kind, item = state.lists[LIST_KIND[kind].key].find(x => x.id === id);
     if (item) openItem(kind, act === 'li-edit' ? 'edit' : 'delete', item);
   }
-  else if (act === 'li-move') moveItem(el.dataset.kind, id, +el.dataset.dir);
   else if (act === 'note-new') openNote();
   else if (act === 'note-menu') noteMenu(el);
   else if (act === 'note-row-add') { const n = noteById(el.dataset.n); if (n) addNoteRow(n); }
@@ -3476,6 +3669,7 @@ document.addEventListener('change', ev => {
   if (t.id === 'fCat') { ui.cat = t.value; render(); }
   else if (t.id === 'balAcct') { state.settings.balAcct = t.value; save(); updateBalance(); }
   else if (t.id === 'fFreq') { ui.freq = t.value; render(); }
+  else if (t.id === 'fType') { ui.type = t.value; render(); }
   else if (t.id === 'fSort') { ui.sort = t.value; render(); }
   else if (t.id === 'fStatus') { ui.status = t.value; render(); }
   else if (t.id === 'fPeriod') { ui.period = t.value; render(); }
@@ -3490,7 +3684,7 @@ function rerenderKeepFocus(id) {
 
 const isTyping = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
 document.addEventListener('keydown', ev => {
-  if ($$('dialog.modal').some(d => d.open) || Controls.isOpen()) return;
+  if ($$('dialog').some(d => d.open) || Controls.isOpen()) return;
   if (ev.key === 'Escape' && !$('#bellPop').hidden) { showBell(false); $('#bellBtn').focus(); return; }
   if (isTyping() || ev.ctrlKey || ev.altKey || ev.metaKey) return; // Ctrl+N and the like belong to the browser
   if (ev.key === 'n' || ev.key === 'N') { ev.preventDefault(); openForm(); }
@@ -3515,7 +3709,6 @@ Controls.enhance(amtForm);
 // each dialog is announced by its title
 $('#appVer').textContent = `v${Updater.current}`;
 $$('dialog.modal').forEach(d => { const h = d.querySelector('.modal-head h2'); h.id ||= `${d.id}-title`; d.setAttribute('aria-labelledby', h.id); });
-document.addEventListener('submit', ev => { if (ev.target.id === 'spendAdd') addSpend(ev); else if (ev.target.id === 'earnAdd') addEarn(ev); });
 render();
 if (loadMsg) { save(); setTimeout(() => toast(loadMsg, true, null, 15000), 200); }
 else { if (planAdded.length) save(); keepDaily(); }
