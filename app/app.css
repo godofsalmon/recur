@@ -190,6 +190,8 @@ i[data-ic] { display: contents; }
 .popover h4 { margin: 0; padding: 12px 16px 12px; border-bottom: 2px dotted var(--dot); }
 .pop-filter { position: sticky; top: 0; z-index: 1; background: var(--paper); padding: 12px 16px 8px; } /* stays in view while the list scrolls */
 .pop-filter .seg.cat-seg { margin-bottom: 0; }
+.pop-filter .seg button { padding: 0 4px; }
+.tab-n { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 4px; border-radius: 99px; background: var(--track); font-size: 11px; font-weight: 800; line-height: 1; }
 .popover .empty-mini { padding: 16px 16px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .pop-row { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 2px dotted var(--dot); }
 .pop-row:last-child { border-bottom: 0; }
@@ -366,6 +368,8 @@ table.tbl { width: 100%; border-collapse: collapse; min-width: 860px; }
 .tk-seal { position: absolute; top: 242px; right: 22px; pointer-events: none; }
 .tk-seal .edge { fill: var(--seal); }
 .tk-seal .tick { fill: none; stroke: var(--seal-ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.tk-seal.by-autopay { pointer-events: auto; } /* for its tooltip */
+.tk-seal.by-autopay .tick { stroke-width: 2.6; }
 .tk-seal text { fill: var(--seal-ink); font-family: var(--font); font-size: 16px; font-weight: 800; letter-spacing: .8px; text-anchor: middle; }
 .acct-cell { font-size: 12.5px; font-weight: 700; }
 .month-empty { margin: 0; padding: 16px 16px; font-weight: 800; font-size: 12.5px; color: var(--muted);   }
@@ -452,6 +456,9 @@ html[data-theme="dark"] .chip { --chip-fill: 30%; }
 .rm-list { margin-top: 12px; padding: 4px 16px; border-radius: 16px; background: var(--muted-bg); }
 .rm-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; }
 .rm-row + .rm-row { border-top: 2px dotted var(--dot); }
+#remindModal { outline: none; } /* holds the focus at launch, so no button is outlined */
+#remindPick { grid-column: 1 / -1; padding: 0; border: 0; }
+#remindList { margin-top: 0; }
 .set-row input.select { width: 90px; text-transform: none; }
 
 /* ---------- Modal ---------- */
@@ -492,7 +499,7 @@ dialog.modal.closing::backdrop { animation: modal-fade-out .2s ease-in forwards;
 .field.full { grid-column: 1 / -1; }
 .field > label em, .field-lbl em { font-style: normal; font-weight: 700; color: var(--muted);  text-transform: lowercase; margin-left: 4px; }
 .field input:where(:not([type=checkbox])), .field select { width: 100%; font-size: 13.5px; }
-.field textarea { height: auto; padding: 8px 12px; resize: vertical; }
+.field textarea { height: auto; min-height: 64px; padding: 8px 12px; resize: vertical; } /* drags no smaller than two lines */
 .field small { font-family: var(--mono); color: var(--muted); line-height: 1.4; }
 .check { display: inline-flex !important; align-items: center; gap: 12px; cursor: pointer; font-size: 12px !important; }
 .form-error { grid-column: 1 / -1; margin: 0; background: var(--pink); padding: 8px 12px; font-weight: 800; font-size: 12.5px; }
@@ -589,7 +596,7 @@ dialog.modal.small { width: min(440px, 94vw); }
 .export-hint { grid-column: 1 / -1; margin: 0; padding: 12px 12px; font-family: var(--mono); font-size: 11.5px; line-height: 1.5; }
 
 /* ---------- Toasts ---------- */
-.toasts { position: fixed; right: 24px; bottom: 24px; display: flex; flex-direction: column; gap: 12px; z-index: 100; }
+.toasts { position: fixed; inset: auto 24px 24px auto; margin: 0; padding: 0; border: 0; background: none; overflow: visible; display: flex; flex-direction: column; gap: 12px; z-index: 100; }
 .toast { padding: 12px 16px; animation: pop .18s ease-out; }
 @keyframes pop { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
 
@@ -901,12 +908,23 @@ html[data-theme="dark"] .delta.down { color: #93C4B8; }
 .pop-kind svg.ic { width: 11px; height: 11px; }
 /* ---------- Spending (viewSpending in app.js) ---------- */
 .log-done { align-self: center; min-width: 0; font-size: 12.5px; line-height: 16px; font-weight: 700; color: var(--muted); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } /* what "Save and add another" just saved */
+/* smaller windows: less space between the columns, and the buttons stay in view when a table still has to scroll sideways */
+@media (max-width: 1440px) {
+  .spend-month .tbl :is(th, td):not(:first-child) { padding-left: 8px; }
+  .spend-month .tbl :is(th, td):not(:last-child) { padding-right: 8px; }
+  .spend-month .tbl .nt { max-width: 200px; }
+}
+@media (min-width: 700px) and (max-width: 1440px) {
+  .spend-month .tbl :is(th, td):last-child { position: sticky; right: 0; background: var(--paper); }
+  .spend-month .tbl tbody tr:hover td:last-child { background: linear-gradient(var(--hover), var(--hover)) var(--paper); }
+}
 .spend-month .month-head { padding: 16px; }
 .spend-cats { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 12px; border-bottom: 2px dotted var(--dot); }
 .spend-cats:empty { display: none; }
 .spend-cat b { font-family: var(--mono); margin-left: 4px; }
 .spend-tbl .acct-cell { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
 .spend-tbl .muted { color: var(--muted); }
+table.tbl.spend-tbl { min-width: 600px; } /* narrow enough that the amounts aren't behind the buttons in smaller windows */
 .spend-tbl tr.is-today td:first-child { box-shadow: inset 4px 0 0 var(--mustard); }
 .spend-month .tfoot-sum { border-top: 2px dotted var(--dot); }
 /* ---------- Overview ---------- */
@@ -1094,7 +1112,8 @@ html[data-theme="dark"] .delta-in.down { color: #93C4B8; }
   .li-name { min-width: 150px; }
 }
 @media (max-width: 560px) {
-  .modal-body, #notePresets { grid-template-columns: minmax(0, 1fr); }
+  .modal-foot { flex-wrap: wrap; justify-content: flex-end; }
+  .modal-body, .presets { grid-template-columns: minmax(0, 1fr); }
   .stats { gap: 16px; }
   .stat { padding: 16px; }
 }
@@ -1140,9 +1159,7 @@ html[data-theme="dark"] .banner { --bh: #3B3154; --ripple: rgba(255, 255, 255, .
 .banner.rejoice { --bh: #FFEBB3; --beam: rgba(255, 255, 255, .6); --glow: rgba(255, 255, 255, .75); }
 html[data-theme="dark"] .banner.rejoice { --bh: #302E36; --beam: rgba(255, 208, 96, .17); --glow: rgba(255, 208, 96, .2); }
 /* two spotlights that sway across him, and a glow behind him */
-@property --sway { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
-@keyframes sway { from { --sway: -5deg; } to { --sway: 5deg; } }
-.rejoice .bh-stage::before { background: radial-gradient(260px 150px at 50% calc(50% + 76px), var(--glow), transparent), conic-gradient(from calc(116deg + var(--sway)) at calc(50% - 260px) calc(50% - 140px), var(--beam) 0 19.8deg, transparent 20deg), conic-gradient(from calc(224deg - var(--sway)) at calc(50% + 260px) calc(50% - 140px), var(--beam) 0 19.8deg, transparent 20deg); animation: sway 5s ease-in-out var(--since, 0s) infinite alternate; }
+.rejoice .bh-stage::before { background: radial-gradient(260px 150px at 50% calc(50% + 76px), var(--glow), transparent), conic-gradient(from calc(116deg + var(--sway, 0deg)) at calc(50% - 260px) calc(50% - 140px), var(--beam) 0 19.8deg, transparent 20deg), conic-gradient(from calc(224deg - var(--sway, 0deg)) at calc(50% + 260px) calc(50% - 140px), var(--beam) 0 19.8deg, transparent 20deg); }
 .inspect .bh-stage::after { content: ""; position: absolute; left: -1600px; right: -1600px; bottom: 0; height: 36px; background: var(--floor); }
 .bh-stage > div { z-index: 1; }
 /* Overview: blue hills shaped like a chart, slowly rising and falling (the wave in tock.js) */
@@ -1151,23 +1168,17 @@ html[data-theme="dark"] .banner.inspect { --bh: #22354A; --floor: #3A5A7B; --far
 .inspect .bh-stage::before { content: none; }
 .bh-stage > .bh-wave { left: 50%; right: auto; width: 3200px; height: 152px; margin-left: -1600px; }
 /* Expenses: a pink street he runs along */
-/* Expenses: clouds drift by, the small faint ones slower. Each picture moves a whole number of its own widths, so the loop has no jump;
-   --since carries the clouds on when the page is redrawn */
+/* Expenses: clouds drift by, the small faint ones slower. Each picture moves a whole number of its own widths, so the loop has no jump; (--drift, and the other banners' --spread and --sway, come from tock.js) */
 .banner.chase { --bh: #FFDCEE; }
 html[data-theme="dark"] .banner.chase { --bh: #452B3B; }
-.chase .bh-stage::before { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1400' height='152'%3E%3Cg fill='white' fill-opacity='.9'%3E%3Cpath transform='translate(90 14) scale(1)' d='M20 50a18 18 0 0 1 0-36 28 28 0 0 1 50-6 20 20 0 0 1 32 10 16 16 0 0 1-2 32z'/%3E%3Cpath transform='translate(800 50) scale(.8)' d='M20 50a18 18 0 0 1 0-36 28 28 0 0 1 50-6 20 20 0 0 1 32 10 16 16 0 0 1-2 32z'/%3E%3C/g%3E%3C/svg%3E") 0 50% / 1400px 152px repeat-x, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1680' height='152'%3E%3Cg fill='white' fill-opacity='.5'%3E%3Cpath transform='translate(300 62) scale(.6)' d='M20 50a18 18 0 0 1 0-36 28 28 0 0 1 50-6 20 20 0 0 1 32 10 16 16 0 0 1-2 32z'/%3E%3Cpath transform='translate(1180 14) scale(.55)' d='M20 50a18 18 0 0 1 0-36 28 28 0 0 1 50-6 20 20 0 0 1 32 10 16 16 0 0 1-2 32z'/%3E%3C/g%3E%3C/svg%3E") 0 50% / 1680px 152px repeat-x; animation: clouds 56s linear var(--since, 0s) infinite; }
+.chase .bh-stage::before { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1400' height='152'%3E%3Cg fill='white' fill-opacity='.9'%3E%3Cpath transform='translate(90 14) scale(1)' d='M20 50a18 18 0 0 1 0-36 28 28 0 0 1 50-6 20 20 0 0 1 32 10 16 16 0 0 1-2 32z'/%3E%3Cpath transform='translate(800 50) scale(.8)' d='M20 50a18 18 0 0 1 0-36 28 28 0 0 1 50-6 20 20 0 0 1 32 10 16 16 0 0 1-2 32z'/%3E%3C/g%3E%3C/svg%3E") 0 50% / 1400px 152px repeat-x, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1680' height='152'%3E%3Cg fill='white' fill-opacity='.5'%3E%3Cpath transform='translate(300 62) scale(.6)' d='M20 50a18 18 0 0 1 0-36 28 28 0 0 1 50-6 20 20 0 0 1 32 10 16 16 0 0 1-2 32z'/%3E%3Cpath transform='translate(1180 14) scale(.55)' d='M20 50a18 18 0 0 1 0-36 28 28 0 0 1 50-6 20 20 0 0 1 32 10 16 16 0 0 1-2 32z'/%3E%3C/g%3E%3C/svg%3E") 0 50% / 1680px 152px repeat-x; background-position: calc(var(--drift, 0px) * -1) 50%, calc(var(--drift, 0px) * -.4) 50%; }
 html[data-theme="dark"] .chase .bh-stage::before { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1400' height='152'%3E%3Cg fill='white' fill-opacity='.15'%3E%3Cpath transform='translate(90 14) scale(1)' d='M20 50a18 18 0 0 1 0-36 28 28 0 0 1 50-6 20 20 0 0 1 32 10 16 16 0 0 1-2 32z'/%3E%3Cpath transform='translate(800 50) scale(.8)' d='M20 50a18 18 0 0 1 0-36 28 28 0 0 1 50-6 20 20 0 0 1 32 10 16 16 0 0 1-2 32z'/%3E%3C/g%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1680' height='152'%3E%3Cg fill='white' fill-opacity='.08'%3E%3Cpath transform='translate(300 62) scale(.6)' d='M20 50a18 18 0 0 1 0-36 28 28 0 0 1 50-6 20 20 0 0 1 32 10 16 16 0 0 1-2 32z'/%3E%3Cpath transform='translate(1180 14) scale(.55)' d='M20 50a18 18 0 0 1 0-36 28 28 0 0 1 50-6 20 20 0 0 1 32 10 16 16 0 0 1-2 32z'/%3E%3C/g%3E%3C/svg%3E"); }
-@keyframes clouds { to { background-position: -4200px 50%, -1680px 50%; } }
 .banner > div:not(.bh-stage) { flex: none; position: relative; z-index: 1; }
 .banner .tagline { color: var(--ink); opacity: .72; }
 .bh-stage { pointer-events: none; container-type: inline-size; flex: 1; min-width: 0; align-self: stretch; position: relative; }
-.bh-stage::before { content: ""; position: absolute; left: 50%; top: 50%; width: 3200px; height: 3200px; transform: translate(-50%, -50%);
-  background: repeating-radial-gradient(circle, transparent var(--spread) calc(var(--spread) + 87.5px), var(--ripple) calc(var(--spread) + 88px) calc(var(--spread) + 175.5px), transparent calc(var(--spread) + 176px)); }
+.bh-stage::before { content: ""; position: absolute; left: 50%; top: 50%; width: 3200px; height: 400px; transform: translate(-50%, -50%);
+  background: repeating-radial-gradient(circle, transparent var(--spread, 0px) calc(var(--spread, 0px) + 87.5px), var(--ripple) calc(var(--spread, 0px) + 88px) calc(var(--spread, 0px) + 175.5px), transparent calc(var(--spread, 0px) + 176px)); }
 /* Bills: the ripples spread out from him. One light and one dark ring together are 176px wide, so the loop has no jump */
-@property --spread { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@keyframes spread { to { --spread: 176px; } }
-.dizzy .bh-stage::before { animation: spread 6s linear var(--since, 0s) infinite; }
-@media (prefers-reduced-motion: reduce) { .bh-stage::before { animation: none !important; } }   /* every banner's background stays still */
 /* the receipts fade out before they reach the title or the buttons */
 .bh-stage > div { position: absolute; inset: 0; overflow: hidden; -webkit-mask: linear-gradient(90deg, transparent, #000 32px calc(100% - 32px), transparent); mask: linear-gradient(90deg, transparent, #000 32px calc(100% - 32px), transparent); }
 .bh-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
@@ -1177,7 +1188,7 @@ html[data-theme="dark"] .chase .bh-stage::before { background-image: url("data:i
 @container (max-width: 204px) { .inspect .bh-stage > div { display: none; } }
 @container (max-width: 180px) { .dizzy .bh-stage > div { display: none; } }
 @container (max-width: 144px) { .rejoice .bh-stage > div { display: none; } }
-@media (max-width: 600px) { .banner { flex-wrap: wrap; align-content: center; gap: 12px; height: auto; padding: 20px 24px; } .bh-stage { display: none; } }
+@media (max-width: 600px) { .banner { flex-wrap: wrap; align-content: center; gap: 12px; height: auto; padding: 20px 24px; } .bh-stage { display: none; } .banner > div.head-actions:not(.bh-stage) { flex: 0 1 auto; } }
 @media (max-width: 820px), (min-width: 901px) and (max-width: 990px) { .banner.rejoice { flex-wrap: wrap; align-content: center; gap: 12px; height: auto; padding: 20px 24px; } .rejoice .bh-stage { display: none; } } /* it has two buttons */
 
 /* buttons: rounded, with a solid lip along the bottom that disappears when pressed */
@@ -1370,6 +1381,7 @@ dialog.modal { border: 0; border-radius: 26px; box-shadow: 0 7px 0 var(--lip), 0
 dialog.modal:not(.tock-off) .tock-peek { bottom: 100%; }
 
 ::-webkit-scrollbar-track { background: transparent; border: 0; }
+::-webkit-scrollbar-corner { background: transparent; } /* a long note's drag corner was a white square in dark mode */
 ::-webkit-scrollbar-thumb { background: var(--grid); border: 4px solid var(--bg); border-radius: 99px; }
 
 /* ---------- Receipts in the clean look: rounded top, punched tear line, zigzag foot, category-tinted head ---------- */
@@ -1447,6 +1459,7 @@ html[data-theme="dark"] .tour-box .btn:not(.dark) { background: #505055; }
 .tour-arrow.right { left: -7px; top: 28px; }
 .tour-arrow.left { right: -7px; top: 28px; }
 .tour-arrow.below { left: calc(50% - 8px); top: -7px; }
+.tour-arrow.above { left: calc(50% - 8px); bottom: -7px; }
 /* the Overview of a brand-new RECUR: three first steps */
 .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; max-width: 880px; margin: 0 auto; text-align: left; }
 .step { display: flex; flex-direction: column; align-items: flex-start; padding: 20px; border-radius: 20px; background: var(--hover); }

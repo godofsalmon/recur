@@ -205,6 +205,24 @@
   </div>
 </dialog>
 
+<!-- asked on launch while every reminder is off -->
+<dialog id="remindModal" class="modal small" tabindex="-1">
+  <div class="modal-head">
+    <h2>Reminders are off</h2>
+    <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
+  </div>
+  <div class="modal-body">
+    <p class="item-msg" id="remindMsg"></p>
+    <div class="set-row reminders full" id="remindPick"><div class="rm-list" id="remindList"></div></div>
+    <div class="field full"><label class="check"><input type="checkbox" id="remindNever"> <span>Don't ask me again</span></label></div>
+  </div>
+  <div class="modal-foot">
+    <span class="grow"></span>
+    <button type="button" class="btn" data-close id="remindLater"></button>
+    <button type="button" class="btn dark" id="remindGo">Turn on reminders</button>
+  </div>
+</dialog>
+
 <!-- expenses: add / edit one purchase -->
 <dialog id="spendModal" class="modal">
   <form id="spendForm" novalidate>
@@ -239,6 +257,7 @@
       <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
     </div>
     <div class="modal-body">
+      <div class="field full earn-kind"><label>Type</label><div class="presets" role="group" aria-label="Type"></div></div>
       <div class="field full"><label for="e-src">Where from?</label><input id="e-src" name="source" maxlength="60" autocomplete="off" list="e-srcs" placeholder="e.g. Paycheck, Client project"><datalist id="e-srcs"></datalist></div>
       <div class="field"><label for="e-amount">Amount</label><input id="e-amount" name="amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00"></div>
       <div class="field"><label for="e-date">Date</label><input id="e-date" name="date" type="hidden" data-datepicker data-placeholder="Pick a date"></div>
@@ -255,16 +274,14 @@
       <button type="submit" class="btn dark"><i data-ic="check"></i>Save</button>
     </div>
   </form>
-</dialog>
-
-<!-- earnings: add / edit one that repeats -->
-<dialog id="planModal" class="modal">
-  <form id="planForm" novalidate>
+  <!-- the same pop-up for one that repeats; the Type cards switch between the two -->
+  <form id="planForm" novalidate hidden>
     <div class="modal-head">
-      <h2 id="planTitle">Add repeating earning</h2>
+      <h2 id="planTitle">Add earning</h2>
       <button type="button" class="icon-btn" data-close title="Close"><i data-ic="x"></i></button>
     </div>
     <div class="modal-body">
+      <div class="field full earn-kind"><label>Type</label><div class="presets" role="group" aria-label="Type"></div></div>
       <div class="field full"><label for="r-src">Where from?</label><input id="r-src" name="source" maxlength="60" autocomplete="off" placeholder="e.g. Salary, Rent from tenant"></div>
       <div class="field"><label for="r-amount">Amount</label><input id="r-amount" name="amount" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00"></div>
       <div class="field"><label for="r-freq">Repeats</label><select id="r-freq" name="freq"></select></div>
@@ -274,8 +291,7 @@
         <input id="r-end" name="end" type="hidden" data-datepicker data-clearable data-placeholder="No end date"></div>
       <div class="field"><label for="r-type">Category</label><select id="r-type" name="type"></select></div>
       <div class="field"><label for="r-acct">Paid into <em>optional</em></label><select id="r-acct" name="account"></select></div>
-      <div class="field full"><label class="check"><input type="checkbox" name="auto"> <span>Received automatically</span></label>
-        <small>On: RECUR adds it to your earnings the day after payday. Off: you mark it received yourself.</small></div>
+      <div class="field full"><div class="field-lbl"><label class="check"><input type="checkbox" name="auto"> <span>Received automatically</span></label><span class="tip"><button type="button" class="tip-btn" aria-label="About Received automatically" aria-describedby="r-auto-tip">?</button><span class="tip-box" role="tooltip" id="r-auto-tip">On: RECUR adds it to your earnings the day after payday.<br>Off: you mark it received yourself.</span></span></div></div>
       <p class="form-error" id="planError" hidden></p>
     </div>
     <div class="modal-foot">
@@ -508,7 +524,7 @@
   </form>
 </dialog>
 
-<div class="toasts" id="toasts"></div>
+<div class="toasts" id="toasts" popover="manual"></div>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
 <script src="version.js"></script>
 <script src="update.js"></script>

@@ -320,11 +320,23 @@ const Tock = (() => {
     p.hover = clamp(p.hover + (over ? 1 : -1) * Math.min(.1, (now - last) / 1000) * 3, 0, 1);
     svg.innerHTML = acts[p.act](still.matches ? STILL[p.act] : (now - p.start) / 1000, still.matches ? 0 : p.hover);
   }
+  // what moves behind him on a banner. He keeps time for it too: as a CSS animation it was redrawn at every refresh of the screen
+  const BACK = {
+    dizzy: t => ['--spread', `${(t / 6 % 1 * 176).toFixed(2)}px`],               // ripples: a ring takes 6 seconds
+    rejoice: t => ['--sway', `${(-5 * Math.cos(t * Math.PI / 5)).toFixed(3)}deg`],  // spotlights: across and back in 10
+    chase: t => ['--drift', `${(t * 75 % 4200).toFixed(1)}px`],                  // clouds
+  };
+  function back(svg, p, now) {
+    if (!BACK[p.act]) return;
+    const [name, v] = BACK[p.act]((now - p.start) / 1000), stage = svg.closest('.bh-stage');
+    if (still.matches) stage.style.removeProperty(name); else stage.style.setProperty(name, v);
+  }
   function frame(now) {
     let moving = false;
     for (const [svg, p] of players) {
       if (!svg.isConnected) { players.delete(svg); continue; }
       if (seen(svg)) draw(svg, p, now);
+      back(svg, p, now);
       moving = true;
     }
     last = now;
@@ -343,6 +355,7 @@ const Tock = (() => {
     players.set(svg, p);
     last = now;
     draw(svg, p, now);
+    back(svg, p, now);
     wake();
     return p;
   }

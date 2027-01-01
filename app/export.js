@@ -227,7 +227,7 @@ const Exporter = (() => {
     return Array.from({ length: 12 }, (_, i) => {
       const a = new Date(y, i, 1), z = endOfMonth(a), k = toISO(a).slice(0, 7), list = billsInSpan(a, z);
       const bills = sumOf(list), exp = spendSum(state.spend.filter(s => spendKey(s) === k));
-      const due = i < t.getMonth() ? 0 : sumOf(expected(a, z)), got = spendSum(earnInMonth(k)), out = round2(bills + exp);
+      const due = i < t.getMonth() ? 0 : comingIn(k, a, z), got = gotIn(k), out = round2(bills + exp);
       return { a, bills, exp, out, got, due, inn: round2(got + due), left: round2(got + due - out), est: anyEstimate(list), now: i === t.getMonth(), future: i > t.getMonth() };
     });
   }

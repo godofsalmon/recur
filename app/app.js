@@ -187,8 +187,10 @@ function estimateOf(e, d) {
   const last = Object.entries(actualMap(e)).sort(([a], [b]) => (a < b ? 1 : -1)).slice(0, 3).map(([, v]) => v);
   return last.length ? round2(last.reduce((s, v) => s + v, 0) / last.length) : baseAmount(e, d);
 }
-const amtFor = (e, d) => actualOf(e, d) ?? estimateOf(e, d);
-const isEstimate = (e, d) => !!e.varies && actualOf(e, d) === null;
+// e.kept: { ISO: amount } — bills already paid ahead of time when the price was changed: they keep what you paid
+const keptOf = (e, d) => (isMarkedPaid(e, d) ? e.kept?.[toISO(d)] ?? null : null);
+const amtFor = (e, d) => actualOf(e, d) ?? keptOf(e, d) ?? estimateOf(e, d);
+const isEstimate = (e, d) => !!e.varies && actualOf(e, d) === null && keptOf(e, d) === null;
 // "~$92.40" for estimates, "$104.10" for real amounts
 const amtText = (e, d, fmt = money) => `${isEstimate(e, d) ? '~' : ''}${fmt(amtFor(e, d))}`;
 // an estimate you can click to set the real amount of the bill due on `d`
@@ -238,10 +240,10 @@ function openDue(e) {
 function togglePaid(id, iso) {
   const e = billById(id);
   if (!e) return;
-  const m = paidMap(e), d = fromISO(iso), before = m[iso], was = !!before;
-  if (was) delete m[iso]; else m[iso] = toISO(today());
+  const m = paidMap(e), d = fromISO(iso), before = m[iso], was = !!before, kept = e.kept?.[iso];
+  if (was) { delete m[iso]; if (kept !== undefined) delete e.kept[iso]; } else m[iso] = toISO(today());
   save(); render();
-  toast(was ? `${e.name} · ${fmtShort(d)} marked unpaid` : `${e.name} · ${fmtShort(d)} marked paid`, false, () => { if (was) m[iso] = before; else delete m[iso]; save(); render(); });
+  toast(was ? `${e.name} · ${fmtShort(d)} marked unpaid` : `${e.name} · ${fmtShort(d)} marked paid`, false, () => { if (was) { m[iso] = before; if (kept !== undefined) e.kept[iso] = kept; } else delete m[iso]; save(); render(); });
 }
 
 // pause or resume a bill: deadlines while it's paused are skipped for good, not owed later
@@ -264,6 +266,7 @@ let lastRaw = null;  // what this window last read or saved, to notice another R
 let loadMsg = '';    // shown once at startup when something was wrong with the saved data
 let badBills = 0;    // bills cleanBills() had to leave out
 let planAdded = [];  // earnings syncPlans() just added by itself, to mention them once
+const SOON = 3;        // "due within 3 days": Needs Attention, the message at launch and the reminders
 const DEFAULT_CATS = ['Housing', 'Utilities', 'Subscriptions', 'Insurance', 'Loans & Credit', 'Phone & Internet', 'Transport', 'Health', 'Savings', 'Other'];
 // Colours for categories, cards, accounts and notes.
 // All carry muted-black text at 5:1 or better.
@@ -374,9 +377,9 @@ function loadState() {
 function cleanSettings(x) {
   const o = isObj(x) ? x : {}, n = parseInt(o.soonDays);
   return {
-    currency: /^[A-Z]{3}$/.test(o.currency) ? o.currency : 'USD', soonDays: Math.min(60, Math.max(1, n || 7)),
+    currency: /^[A-Z]{3}$/.test(o.currency) ? o.currency : 'PHP', soonDays: Math.min(60, Math.max(1, n || 7)),
     balance: o.balance === '' || o.balance == null || !isFinite(+o.balance) ? '' : String(o.balance),
-    theme: o.theme === 'dark' ? 'dark' : 'light', balAcct: String(o.balAcct || ''), notify: !!o.notify, notifyBills: !!o.notifyBills, notifyEarn: !!o.notifyEarn,
+    theme: o.theme === 'dark' ? 'dark' : 'light', balAcct: String(o.balAcct || ''), notify: !!o.notify, notifyBills: !!o.notifyBills, notifyEarn: !!o.notifyEarn, remindNever: !!o.remindNever,
   };
 }
 function cleanBills(arr) {
@@ -391,7 +394,7 @@ function cleanBills(arr) {
     notes: String(e.notes || ''), active: e.active !== false, created: isISO(e.created) ? e.created : toISO(today()),
     varies: !!e.varies, autoEst: !!e.autoEst,
     amountLog: (Array.isArray(e.amountLog) ? e.amountLog : []).filter(x => x && isISO(x.to) && num(x.amount)).map(x => ({ to: x.to, amount: round2(+x.amount) })).sort((a, b) => (a.to < b.to ? -1 : 1)),
-    actual: map(e.actual, num, (k, v) => round2(+v)),
+    actual: map(e.actual, num, (k, v) => round2(+v)), kept: map(e.kept, num, (k, v) => round2(+v)),
     paid: map(e.paid, v => !!v, (k, v) => (isISO(v) ? v : k)),
     schedLog: (Array.isArray(e.schedLog) ? e.schedLog : []).filter(x => x && isISO(x.to) && isISO(x.start) && Object.hasOwn(FREQS, x.freq)).map(x => ({ to: x.to, start: x.start, freq: x.freq })).sort((a, b) => (a.to < b.to ? -1 : 1)),
     pauses: (Array.isArray(e.pauses) ? e.pauses : []).filter(p => p && isISO(p.from) && (isISO(p.to) || (!p.to && e.active === false))).map(p => ({ from: p.from, to: p.to || '' })),
@@ -624,7 +627,7 @@ const topDate = d => `<span class="td-page"><span>${monShort(d)}</span><b>${d.ge
   <span class="td-txt">${esc(d.toLocaleDateString(undefined, { weekday: 'long' }))}<small>${esc(d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</small></span>`;
 // banner: what Tock does on a stage between the title and the buttons ('dizzy' on Bills, 'rejoice' on Earnings, 'chase' on Expenses, 'inspect' on the Overview)
 function pageHead(title, tag, actions = '', banner = '', tour = false) {
-  return `<div class="page-head${banner ? ` banner ${banner}` : ''}"><div>${tour ? `<div class="h-tour"><h1>${title}</h1><button class="tour-btn" data-act="tour" title="Take a tour" aria-label="Take a tour of this page">?</button></div>` : `<h1>${title}</h1>`}${tag ? `<span class="tagline">${tag}</span>` : ''}</div>${banner ? `<div class="bh-stage" style="--since: -${(performance.now() / 1000).toFixed(2)}s"><div><svg viewBox="-1 -2 2 436" data-tock="${banner}" aria-hidden="true"></svg></div>${banner === 'inspect' ? '<svg class="bh-wave" viewBox="-800 0 3200 152" aria-hidden="true"></svg>' : ''}</div>` : ''}<div class="head-actions">${actions}</div></div>`;
+  return `<div class="page-head${banner ? ` banner ${banner}` : ''}"><div>${tour ? `<div class="h-tour"><h1>${title}</h1><button class="tour-btn" data-act="tour" title="Take a tour" aria-label="Take a tour of this page">?</button></div>` : `<h1>${title}</h1>`}${tag ? `<span class="tagline">${tag}</span>` : ''}</div>${banner ? `<div class="bh-stage"><div><svg viewBox="-1 -2 2 436" data-tock="${banner}" aria-hidden="true"></svg></div>${banner === 'inspect' ? '<svg class="bh-wave" viewBox="-800 0 3200 152" aria-hidden="true"></svg>' : ''}</div>` : ''}<div class="head-actions">${actions}</div></div>`;
 }
 // a newer RECUR is on GitHub (see update.js): a banner on every page until it's installed or "Later" is clicked
 const updLink = (cls = 'sm') => {
@@ -687,7 +690,7 @@ function viewOverview() {
   if (!any) return head + welcome();
   const late = overdueAll();
   return `${head}<div class="ov">
-    <div class="ov-col">${monthCard(late)}${upcomingCard(late)}${trendCard()}</div>
+    <div class="ov-col">${monthCard()}${upcomingCard(late)}${trendCard()}</div>
     <div class="ov-col">${attentionCard(late)}
       <div class="card ov-bal">
         <div class="card-head"><div><h3>Balance Check</h3><div class="sub">What's left after bills and cards</div></div></div>
@@ -701,12 +704,12 @@ function viewOverview() {
 
 // This month at a glance: everything coming in (still expected included) against every bill in the month and what's
 // logged as spent. With nothing on the Earnings page it's only what goes out.
-function monthCard(late) {
+function monthCard() {
   const t = today(), a = new Date(t.getFullYear(), t.getMonth(), 1), end = endOfMonth(t), k = toISO(a).slice(0, 7);
   const billList = billsInSpan(a, end), bills = sumOf(billList), est = anyEstimate(billList) ? '~' : '';
-  const toPay = [...late.filter(x => x.d >= a), ...unpaid(upcoming(t, end))];
+  const toPay = unpaid(upcoming(a, end)); // the same ones as "Left" on the Bills page
   const exp = spendSum(state.spend.filter(s => spendKey(s) === k)), out = round2(bills + exp);
-  const due = sumOf(expected(a, end)), earned = round2(spendSum(earnInMonth(k)) + due), left = round2(earned - out);
+  const due = comingIn(k, a, end), earned = round2(gotIn(k) + due), left = round2(earned - out);
   const withEarn = state.earn.length + state.plans.length > 0, short = withEarn && left < 0;
   const month = t.toLocaleDateString('en-US', { month: 'long' });
   const part = (sw, label, value, note) => `<div><div class="k">${sw ? `<i class="sw ${sw}"></i>` : ''}${label}</div><div class="v">${value}</div><div class="n">${note}</div></div>`;
@@ -728,14 +731,14 @@ function monthCard(late) {
 
 // What to act on now: overdue bills, bills due within 3 days, and card payments that are late or due soon
 function attentionCard(late) {
-  const t = today(), soon = unpaid(upcoming(t, addDays(t, 2)));
+  const t = today(), soon = unpaid(upcoming(t, addDays(t, SOON)));
   const names = list => [...new Set(list.map(x => esc(x.e.name)))].join(', ');
   const row = (bad, icon, title, sub, amt, view) => `<button type="button" class="at-row${bad ? ' bad' : ''}" data-act="go" data-view="${view}">
       <span class="at-ic">${ic(icon)}</span><span class="at-txt">${title}<small>${sub}</small></span><b>${esc(amt)}</b></button>`;
   const rows = [
     late.length ? row(true, 'alert', `${count(late.length, 'bill')} overdue`, names(late), sumText(late), 'expenses') : '',
-    soon.length ? row(false, 'clock', `${count(soon.length, 'bill')} due within 3 days`, names(soon), sumText(soon), 'calendar') : '',
-    ...ccAlerts().map(({ c, s }) => row(!!s.late, 'card', esc(c.name), s.late ? `Card payment was due ${esc(fmtShort(s.late))}` : `Card payment due ${esc(fmtShort(s.next))}`,
+    soon.length ? row(false, 'clock', `${count(soon.length, 'bill')} due within ${SOON} days`, names(soon), sumText(soon), 'calendar') : '',
+    ...ccAlerts(SOON).map(({ c, s }) => row(!!s.late, 'card', esc(c.name), s.late ? `Card payment was due ${esc(fmtShort(s.late))}` : `Card payment due ${esc(fmtShort(s.next))}`,
       money(Math.min(c.balance, s.left || c.balance)), 'cards')),
   ].join('');
   return rows ? `<div class="card ov-at"><div class="card-head"><h3>Needs Attention</h3></div>${rows}</div>` : '';
@@ -787,8 +790,8 @@ function tallyTable(withEarn) {
     const a = new Date(t.getFullYear(), t.getMonth() - i, 1), k = toISO(a).slice(0, 7);
     const billList = billsInSpan(a, endOfMonth(a));
     const bills = sumOf(billList), exp = spendSum(state.spend.filter(s => spendKey(s) === k));
-    const due = i ? 0 : sumOf(expected(a, endOfMonth(a))); // this month counts what's still coming, like its bills
-    const earned = round2(spendSum(earnInMonth(k)) + due);
+    const due = i ? 0 : comingIn(k, a, endOfMonth(a)); // this month counts what's still coming, like its bills
+    const earned = round2(gotIn(k) + due);
     if (bills || exp || earned) rows.push({ a, k, bills, exp, earned, due, est: anyEstimate(billList) ? '~' : '', total: round2(bills + exp), left: round2(earned - bills - exp) });
   }
   if (!rows.length) return `<p class="hint">Nothing in the last ${TALLY_MONTHS} months yet.</p>`;
@@ -893,8 +896,8 @@ function outlookMonths() {
   for (let i = -OUT_PAST; i <= OUT_NEXT; i++) {
     const a = new Date(t.getFullYear(), t.getMonth() + i, 1), k = toISO(a).slice(0, 7);
     const bills = sumOf(billsInSpan(a, endOfMonth(a)));
-    const exp = spendSum(state.spend.filter(s => spendKey(s) === k)), earned = spendSum(earnInMonth(k));
-    months.push({ a, bills, exp, earned, due: i < 0 ? 0 : sumOf(expected(a, endOfMonth(a))), out: round2(bills + exp), now: k === thisK, future: i > 0 });
+    const exp = spendSum(state.spend.filter(s => spendKey(s) === k)), earned = gotIn(k);
+    months.push({ a, bills, exp, earned, due: i < 0 ? 0 : comingIn(k, a, endOfMonth(a)), out: round2(bills + exp), now: k === thisK, future: i > 0 });
   }
   return months;
 }
@@ -1090,7 +1093,7 @@ function billStatus(e, d, lateKeys) {
   return d < today() ? 'unpaid' : 'due';
 }
 function statusTag(e, d, st) {
-  if (st === 'paid') return `<span class="due-txt paid">${isMarkedPaid(e, d) ? 'PAID' : 'AUTO-PAID'}</span>`;
+  if (st === 'paid') return ''; // the seal says it
   if (st === 'unpaid') return '<span class="due-txt">UNPAID</span>';
   return dueTag(e, d);
 }
@@ -1115,16 +1118,16 @@ const [TK_PATH, TK_HEAD] = (() => {
 const TK_SHAPE = `<svg class="tk-shape" viewBox="0 0 ${TK.w} ${TK.h}" width="${TK.w}" height="${TK.h}" aria-hidden="true">
   <path class="tk-shadow" d="${TK_PATH}" transform="translate(0 5)"/><path class="tk-body" d="${TK_PATH}"/><path class="tk-tint" d="${TK_HEAD}"/>
   <line class="tk-perf" x1="18" x2="${TK.w - 16}" y1="${TK.tear}" y2="${TK.tear}"/></svg>`;
-// The "Paid" seal on a paid receipt: a wavy-edged circle with a check mark
-const PAID_SEAL = (() => {
+// The "Paid" seal on a paid receipt: a wavy-edged circle with a check mark, or a lightning bolt if autopay paid it
+const paidSeal = (() => {
   const waves = 16, pt = (r, k) => [Math.cos, Math.sin].map(f => (r * f(k * Math.PI / waves)).toFixed(2)).join(' ');
   let edge = `M${pt(34.5, 0)}`;
   for (let k = 1; k < waves * 2; k += 2) edge += `Q${pt(41.4, k)} ${pt(34.5, k + 1)}`;
-  return `<svg class="tk-seal" viewBox="-38 -38 76 76" width="76" height="76" aria-hidden="true"><path class="edge" d="${edge}Z"/>
-    <path class="tick" d="M-7.5 -10.5l5 5 10-10"/><text x=".4" y="16">PAID</text></svg>`;
+  return auto => `<svg class="tk-seal${auto ? ' by-autopay' : ''}" viewBox="-38 -38 76 76" width="76" height="76" ${auto ? 'role="img"><title>Paid automatically (autopay)</title>' : 'aria-hidden="true">'}<path class="edge" d="${edge}Z"/>
+    ${auto ? `<g class="tick" transform="translate(-10.5 -25) scale(.875)">${ICONS.zap}</g>` : '<path class="tick" d="M-7.5 -10.5l5 5 10-10"/>'}<text x=".4" y="16">PAID</text></svg>`;
 })();
 function billTicket(e, d, st) {
-  const paid = st === 'paid';
+  const paid = st === 'paid', auto = paid && !isMarkedPaid(e, d);
   return `<article class="ticket st-${st}" style="--cat:${catColor(e.category)}">
     ${TK_SHAPE}
     <div class="tk-sec tk-head">
@@ -1141,8 +1144,8 @@ function billTicket(e, d, st) {
       <div class="r"><div class="tk-lbl">Repeats</div><div class="tk-val">${esc(FREQS[e.freq].label)}</div></div>
       <div class="tk-notes"><div class="tk-lbl">Notes</div><div class="tk-txt" title="${esc(e.notes || '')}">${esc(e.notes || '—')}</div></div>
     </div>
-    ${paid ? PAID_SEAL : ''}
-    <div class="tk-sec tk-foot">${e.varies ? setAmtBtn(e, d) : ''}${payBtn(e, d)}${histBtn(e)}<button class="icon-btn sm" title="Edit bill" data-act="edit" data-id="${e.id}">${ic('edit')}</button></div>
+    ${paid ? paidSeal(auto) : ''}
+    <div class="tk-sec tk-foot">${e.varies ? setAmtBtn(e, d) : ''}${auto ? '' : payBtn(e, d)}${histBtn(e)}<button class="icon-btn sm" title="Edit bill" data-act="edit" data-id="${e.id}">${ic('edit')}</button></div>
   </article>`;
 }
 
@@ -1213,7 +1216,7 @@ function expenseTable() {
     const d = openDue(e);
     const status = !e.active ? '<span class="due-txt">PAUSED</span>' : !d ? '<span class="due-txt">ENDED</span>' : dueTag(e, d);
     return `<tr class="${e.active ? '' : 'paused'}">
-      <td><div class="nm">${esc(e.name)}</div>${e.notes || e.account ? `<div class="nt">${esc([e.account, e.notes].filter(Boolean).join(' · '))}</div>` : ''}</td>
+      <td><div class="nm">${esc(e.name)}</div>${e.notes || e.account ? `<div class="nt" title="${esc([e.account, e.notes].filter(Boolean).join(' · '))}">${esc([e.account, e.notes].filter(Boolean).join(' · '))}</div>` : ''}</td>
       <td>${catTag(e.category)}</td>
       <td class="mono">${e.varies ? `<div class="amt-varies">${d && e.active ? estBtn(e, d, `~${money(estimateOf(e))}`) : `~${esc(money(estimateOf(e)))}`}<span class="varies-tag">${ic('trend')}Varies</span></div>` : esc(money(e.amount))}</td>
       <td><div style="font-weight:700;font-size:12.5px">${FREQS[e.freq].label}</div><div style="margin-top:4px">${autoTag(e)}</div></td>
@@ -1329,22 +1332,24 @@ function openHistory(id) {
 }
 function historyDates(e) {
   const t = today(), past = occurrencesBetween({ ...e, active: true }, firstDay(e), addDays(t, -1));
+  const ahead = occurrencesBetween({ ...e, active: true }, t, addDays(t, 400)).filter(d => isMarkedPaid(e, d)); // paid before they were due
   const next = e.active ? nextDue(e, t) : null;
-  return { past, next };
+  return { past, ahead, next };
 }
 function drawHistory() {
   const e = histCtx && billById(histCtx.id);
   if (!e) { histModal.close(); return false; }
   const t = today(), created = e.created ? fromISO(e.created) : t;
-  const { past, next } = historyDates(e);
+  const { past, ahead, next } = historyDates(e), done = [...past, ...ahead];
+  const coming = next && !ahead.some(d => +d === +next) ? [...ahead, next].sort((x, y) => x - y) : ahead;
   const late = new Set(overdueFor(e).map(d => toISO(d)));
-  const rowsAll = [...(next ? [next] : []), ...past.slice().reverse()]; // newest first
+  const rowsAll = [...past, ...coming].reverse(); // newest first
   const rows = histCtx.all ? rowsAll : rowsAll.slice(0, HIST_SHOWN);
 
   // ---- summary
-  const paidList = past.filter(d => isPaid(e, d));
-  const tracked = past.filter(d => d >= created || isPaid(e, d));
-  const realAmts = e.varies ? past.filter(d => actualOf(e, d) !== null).map(d => actualOf(e, d)) : past.map(d => amtFor(e, d));
+  const paidList = done.filter(d => isPaid(e, d));
+  const tracked = done.filter(d => d >= created || isPaid(e, d));
+  const realAmts = e.varies ? done.filter(d => actualOf(e, d) !== null).map(d => actualOf(e, d)) : done.map(d => amtFor(e, d));
   const totalPaid = paidList.reduce((s, d) => s + amtFor(e, d), 0);
   const avg = realAmts.length ? realAmts.reduce((s, v) => s + v, 0) / realAmts.length : null;
   const lo = realAmts.length ? Math.min(...realAmts) : null, hi = realAmts.length ? Math.max(...realAmts) : null;
@@ -1353,12 +1358,12 @@ function drawHistory() {
   const summary = `<div class="hist-stats">
     ${stat('Paid', `${paidList.length}<small> of ${tracked.length}</small>`, tracked.length ? `${Math.round(paidList.length / tracked.length * 100)}% of deadlines` : 'nothing due yet')}
     ${stat('Total paid', esc(est + money(totalPaid)), est ? 'some are estimates' : 'all time')}
-    ${stat(e.varies ? 'Average bill' : 'Amount', avg === null ? '—' : esc(money(e.varies ? avg : e.amount)), e.varies ? count(realAmts.length, 'real amount') : (e.amountLog?.length ? `changed ${e.amountLog.length}×` : 'never changed'))}
+    ${stat(e.varies ? 'Average bill' : 'Amount', e.varies && avg === null ? '—' : esc(money(e.varies ? avg : e.amount)), e.varies ? count(realAmts.length, 'real amount') : (e.amountLog?.length ? `changed ${e.amountLog.length}×` : 'never changed'))}
     ${stat(lo !== null && hi === lo ? 'Every time' : 'Lowest – highest', lo === null ? '—' : hi === lo ? esc(money(lo)) : `${esc(moneyShort(lo))}<small> – </small>${esc(moneyShort(hi))}`, lo !== null && hi > lo ? `${esc(money(hi - lo))} apart` : '')}
   </div>`;
 
   // ---- bar chart of the last 12 deadlines (oldest → newest), when there's something to compare
-  const chartDates = [...past.slice(-11), ...(next ? [next] : [])];
+  const chartDates = [...past, ...coming].slice(-12);
   let chart = '';
   if (chartDates.length >= 2) {
     const max = Math.max(...chartDates.map(d => amtFor(e, d))) || 1;
@@ -1640,12 +1645,12 @@ function viewSpending() {  const t = today(), tISO = toISO(t);
 
   // ---- this month vs last month
   const thisK = monthKey(t), lastK = monthKey(new Date(t.getFullYear(), t.getMonth() - 1, 1));
-  const thisM = all.filter(s => spendKey(s) === thisK), lastM = all.filter(s => spendKey(s) === lastK);
-  const thisT = spendSum(thisM), lastT = spendSum(lastM);
+  const inMonth = all.filter(s => spendKey(s) === thisK), thisM = inMonth.filter(s => s.date <= tISO), lastM = all.filter(s => spendKey(s) === lastK);
+  const thisT = spendSum(thisM), lastT = spendSum(lastM), later = round2(spendSum(inMonth) - thisT); // dated after today: not spent yet
   const byCat = {}; thisM.forEach(s => { byCat[s.category] = (byCat[s.category] || 0) + s.amount; });
   const top = Object.entries(byCat).sort((a, b) => b[1] - a[1])[0];
   const stats = `<div class="grid stats">
-    ${stat({ label: 'Spent this month', value: esc(money(thisT)), icon: 'cart', cls: 'yellow', badge: count(thisM.length, 'item') })}
+    ${stat({ label: 'Spent this month', value: esc(money(thisT)), sub: later ? `${esc(money(later))} more dated later` : '', icon: 'cart', cls: 'yellow', badge: count(thisM.length, 'item') })}
     ${stat({ label: 'Last month', value: esc(money(lastT)), sub: vsLastMonth(thisT, lastT, false), icon: 'calendar', badge: count(lastM.length, 'item') })}
     ${stat({ label: 'Per day this month', value: esc(money(thisT / t.getDate())), sub: `over ${count(t.getDate(), 'day')}`, icon: 'trend' })}
     ${stat({ label: 'Top category', value: top ? esc(top[0]) : '—', sub: top ? `${esc(money(top[1]))} this month` : 'Nothing this month', icon: 'tag' })}
@@ -1748,22 +1753,25 @@ const earnTag = t => `<span class="cat-tag" style="--cat:${earnColor(t)}">${esc(
 const EARN_SHOWN = 6;
 const earnUi = { type: 'Salary', acct: null, all: false };
 const earnInMonth = k => state.earn.filter(x => x.date.slice(0, 7) === k);
+// what has come in so far in month k (a to b), and what's still coming: later repeating paydays, and one-time earnings dated after today
+const gotIn = k => spendSum(earnInMonth(k).filter(x => x.date <= toISO(today())));
+const comingIn = (k, a, b) => round2(sumOf(expected(a, b)) + spendSum(earnInMonth(k).filter(x => x.date > toISO(today()))));
 const earnSources = () => [...new Set([...state.earn].reverse().map(x => x.source))].slice(0, 30);
 
 function viewEarnings() {
   const t = today(), tISO = toISO(t);
-  const add = `<button class="btn dark" data-act="er-add">${ic('plus')}Add earning</button>`, addPlan = `<button class="btn" data-act="pl-add">${ic('repeat')}Add repeating earning</button>`;
+  const add = `<button class="btn dark" data-act="er-add">${ic('plus')}Add earning</button>`;
   const any = state.earn.length + state.plans.length > 0;
-  const head = pageHead('Earnings', 'Money you earned, month by month', any ? addPlan + add : '', any ? 'rejoice' : '', any);
+  const head = pageHead('Earnings', 'Money you earned, month by month', any ? add : '', any ? 'rejoice' : '', any);
   const all = state.earn, plans = planCard();
-  if (!any) return head + emptyPage('No Earnings Yet', 'Log the money that comes in. If you get a regular salary, add it once and RECUR keeps track of every payday.', add + addPlan);
+  if (!any) return head + emptyPage('No Earnings Yet', 'Log the money that comes in. If you get a regular salary, add it once and RECUR keeps track of every payday.', add);
 
   // ---- this month vs last month, and what's left after bills and expenses
   const thisK = monthKey(t), lastK = monthKey(new Date(t.getFullYear(), t.getMonth() - 1, 1));
-  const thisM = earnInMonth(thisK), lastM = earnInMonth(lastK);
+  const thisM = earnInMonth(thisK).filter(x => x.date <= tISO), lastM = earnInMonth(lastK);
   const thisT = spendSum(thisM), lastT = spendSum(lastM);
   const first = new Date(t.getFullYear(), t.getMonth(), 1), billList = billsInSpan(first, endOfMonth(t));
-  const out = round2(sumOf(billList) + spendSum(state.spend.filter(s => spendKey(s) === thisK))), due = sumOf(expected(first, endOfMonth(t))), left = round2(thisT + due - out);
+  const out = round2(sumOf(billList) + spendSum(state.spend.filter(s => spendKey(s) === thisK))), due = comingIn(thisK, first, endOfMonth(t)), left = round2(thisT + due - out);
   const est = anyEstimate(billList) ? '~' : '';
   const stats = `<div class="grid stats">
     ${stat({ label: 'Earned this month', value: esc(money(thisT)), sub: due ? `${esc(money(due))} still expected` : '', icon: 'cash', cls: 'yellow', badge: count(thisM.length, 'item') })}
@@ -1779,7 +1787,7 @@ function viewEarnings() {
   const shown = earnUi.all || logFiltered() ? months : months.slice(0, EARN_SHOWN);
   const tables = shown.map(k => {
     const rows = found.filter(x => spendKey(x) === k).reverse().sort(newestFirst);
-    const total = spendSum(rows), [y, m] = k.split('-').map(Number), mFirst = new Date(y, m - 1, 1);
+    const total = spendSum(rows.filter(x => x.date <= tISO)), later = round2(spendSum(rows) - total), [y, m] = k.split('-').map(Number), mFirst = new Date(y, m - 1, 1);
     const pills = topPills(rows, x => x.type, earnColor);
     return `<section class="card month-card spend-month${k === thisK ? ' now' : ''}">
       <div class="month-head">
@@ -1787,6 +1795,7 @@ function viewEarnings() {
         ${k === thisK ? '<span class="pill now-pill">This month</span>' : ''}
         <span class="grow"></span>
         <span class="mstat">Items <b>${rows.length}</b></span>
+        ${later ? `<span class="mstat">Still expected <b>${esc(money(later))}</b></span>` : ''}
         <span class="mstat paid">Earned <b>${esc(money(total))}</b></span>
       </div>
       <div class="spend-cats">${pills}</div>
@@ -1800,7 +1809,7 @@ function viewEarnings() {
         <td><div class="row-actions">
           <button class="icon-btn sm" title="Edit" data-act="er-edit" data-id="${x.id}">${ic('edit')}</button>
           <button class="icon-btn sm del" title="Delete" data-act="er-del" data-id="${x.id}">${ic('trash')}</button></div></td></tr>`).join('')}</tbody></table></div>
-      <div class="tfoot-sum"><span>${count(rows.length, 'item')}</span><span>Total earned <b>${esc(money(total))}</b></span></div>
+      <div class="tfoot-sum"><span>${count(rows.length, 'item')}</span>${later ? `<span>Still expected <b>${esc(money(later))}</b></span>` : ''}<span>Total earned <b>${esc(money(total))}</b></span></div>
     </section>`;
   }).join('');
   const more = olderBtn(months.length - shown.length, 'er-all');
@@ -1855,13 +1864,20 @@ function deletePlan(id) {
   toast(`${p.name} won't repeat anymore. What you already earned stays.`, false, () => { state.plans.splice(i, 0, p); save(); render(); });
 }
 
-// ---- add / edit a repeating earning
-const planModal = $('#planModal'), planForm = $('#planForm');
+// ---- add / edit a repeating earning: the second form in the earning pop-up
+const planForm = $('#planForm');
 let planEditing = null;
-function openPlan(id = null) {
-  const p = id ? planById(id) : null, f = planForm.elements, type = p?.type ?? earnUi.type;
-  planEditing = p ? id : null;
-  $('#planTitle').textContent = p ? 'Edit repeating earning' : 'Add repeating earning';
+function openPlan(id) {
+  const p = planById(id); if (!p) return;
+  fillPlan(p);
+  showEarnForm(true, false);
+  earnModal.showModal();
+  planForm.elements.source.focus();
+}
+function fillPlan(p = null) {
+  const f = planForm.elements, type = p?.type ?? earnUi.type;
+  planEditing = p?.id ?? null;
+  $('#planTitle').textContent = p ? 'Edit repeating earning' : 'Add earning';
   $('#planDel').hidden = !p; $('#planError').hidden = true;
   f.freq.innerHTML = Object.entries(FREQS).map(([k, x]) => `<option value="${k}">${x.label}</option>`).join('');
   f.type.innerHTML = Object.keys(EARN_TYPES).map(k => `<option ${k === type ? 'selected' : ''}>${esc(k)}</option>`).join('');
@@ -1870,14 +1886,12 @@ function openPlan(id = null) {
   f.start.value = p?.start ?? toISO(today()); f.end.value = p?.end ?? '';
   f.auto.checked = p ? p.autopay : true;
   Controls.refresh(planForm);
-  planModal.showModal();
-  f.source.focus();
 }
 planForm.addEventListener('submit', ev => {
   ev.preventDefault();
   const f = planForm.elements, err = errorIn('#planError');
   const p = planEditing && planById(planEditing), name = f.source.value.trim(), amount = readAmt(f.amount);
-  if (planEditing && !p) return planModal.close(); // deleted in another window
+  if (planEditing && !p) return earnModal.close(); // deleted in another window
   if (!name) return err('Type where the money comes from.');
   if (!(amount > 0)) return err('Enter how much you get each time.');
   if (!f.start.value) return err('Pick a payday.');
@@ -1890,10 +1904,10 @@ planForm.addEventListener('submit', ev => {
     if (p.start !== data.start || p.freq !== data.freq) changeSchedule(p, data.start, data.freq);
     Object.assign(p, data);
   } else state.plans.push({ id: uid(), active: true, created: toISO(today()), category: '', notes: '', pauses: [], paid: {}, autoFrom: '', ...data });
-  save(); planModal.close(); render();
+  save(); earnModal.close(); render();
   toast(p ? 'Saved changes' : `Added ${name}`);
 });
-$('#planDel').addEventListener('click', () => { const id = planEditing; planModal.close(); deletePlan(id); });
+$('#planDel').addEventListener('click', () => { const id = planEditing; earnModal.close(); deletePlan(id); });
 
 // ---- mark one payday received: how much, which day, and whether the account's balance already has it
 const gotModal = $('#gotModal'), gotForm = $('#gotForm');
@@ -1958,6 +1972,25 @@ function deleteEarn(id) {
 // ---- add / edit one earning
 const earnModal = $('#earnModal'), earnForm = $('#earnForm');
 let earnEditing = null; // null = adding a new one
+// Type: one time (earnForm) or repeating (planForm). Only when adding; switching keeps what both forms ask for.
+const EARN_KINDS = [['One time', 'A gift, refund or side job', 'cash', 'tea'], ['Repeating', 'A salary or regular income', 'repeat', 'sky']];
+[earnForm, planForm].forEach((form, mine) => {
+  $('.presets', form).innerHTML = EARN_KINDS.map(([label, about, icon, color], i) => `<button type="button" class="preset${i === mine ? ' on' : ''}" aria-pressed="${i === mine}">
+      <span class="preset-ic" style="background:var(--${color})">${ic(icon)}</span><span><b>${label}</b><small>${about}</small></span></button>`).join('');
+  const other = mine ? earnForm : planForm;
+  $('.preset:not(.on)', form).addEventListener('click', () => {
+    for (const k of ['source', 'amount', 'type', 'account']) other.elements[k].value = form.elements[k].value;
+    $('.form-error', other).hidden = true;
+    Controls.refresh(other);
+    showEarnForm(!mine, true);
+    $('.preset.on', other).focus();
+    tockRoom(earnModal); // the two aren't the same height
+  });
+});
+function showEarnForm(repeating, adding) {
+  earnForm.hidden = repeating; planForm.hidden = !repeating;
+  $$('.earn-kind', earnModal).forEach(x => { x.hidden = !adding; });
+}
 function openEarn(id = null) {
   const x = id ? state.earn.find(y => y.id === id) : null; if (id && !x) return;
   earnEditing = id;
@@ -1970,6 +2003,8 @@ function openEarn(id = null) {
   fillSources();
   f.source.value = x?.source ?? ''; f.amount.value = x?.amount ?? ''; f.date.value = x?.date ?? toISO(today()); f.note.value = x?.note ?? '';
   Controls.refresh(earnForm);
+  if (!x) fillPlan(); // ready in case they switch to Repeating
+  showEarnForm(false, !x);
   earnModal.showModal();
   f.source.focus();
 }
@@ -2611,14 +2646,14 @@ const inDays = d => { const n = diffDays(today(), d); return n === 0 ? 'today' :
 // everything to remind about now: { key, d, title, body, view }, oldest first
 function remindersDue() {
   const t = today(), out = [];
-  if (notifyOn('notify')) for (const { c, s } of ccAlerts(3)) out.push({ key: c.id, d: s.late || s.next, view: 'cards',
+  if (notifyOn('notify')) for (const { c, s } of ccAlerts(SOON)) out.push({ key: c.id, d: s.late || s.next, view: 'cards',
     title: s.late ? `${c.name} payment is late` : `${c.name} payment due ${inDays(s.next)}`,
     body: `${s.late ? `It was due ${fmtShort(s.late)}.` : `Due ${fmtShort(s.next)}.`}${c.minPay ? ` Planned payment ${money(c.minPay)}.` : ''} Owed ${money(Math.max(0, c.balance))}.` });
   // several missed dates of one bill or earning are one reminder
   const missed = list => [...Map.groupBy(list, x => x.e.id).values()].map(l => ({ ...l[0], more: l.length > 1 ? ` ${l.length - 1} more waiting.` : '' }));
   if (notifyOn('notifyBills')) {
     for (const { e, d, more } of missed(overdueAll())) out.push({ key: `${e.id}|late`, d, view: 'expenses', title: `${e.name} is late`, body: `${amtText(e, d)} was due ${fmtShort(d)}.${more}` });
-    for (const { e, d } of unpaid(upcoming(t, addDays(t, 3)))) out.push({ key: `${e.id}|${toISO(d)}`, d, view: 'expenses',
+    for (const { e, d } of unpaid(upcoming(t, addDays(t, SOON)))) out.push({ key: `${e.id}|${toISO(d)}`, d, view: 'expenses',
       title: `${e.name} ${e.autopay ? 'will be deducted' : 'is due'} ${inDays(d)}`, body: `${amtText(e, d)}${e.account ? ` from ${e.account}` : ''}, ${fmtShort(d)}.` });
   }
   if (notifyOn('notifyEarn')) {
@@ -2644,20 +2679,57 @@ function sendReminders() {
     localStorage.setItem(NOTIFY_KEY, JSON.stringify(seen));
   } catch { /* blocked or full */ }
 }
+// asks Edge if it has to, and says so when it can't be allowed
+async function allowNotify() {
+  if (!('Notification' in window)) { toast("This window can't show reminders", true); return false; }
+  if (!canNotify() && location.protocol !== 'file:') await Notification.requestPermission();
+  if (!canNotify()) { toast('Edge is blocking reminders. Run the RECUR installer again to allow them.', true, null, 6000); return false; }
+  return true;
+}
 async function toggleNotify(kind) {
   if (notifyOn(kind)) { state.settings[kind] = false; save(); render(); return; }
-  if (!('Notification' in window)) return toast("This window can't show reminders", true);
-  if (!canNotify() && location.protocol !== 'file:') await Notification.requestPermission();
-  if (!canNotify()) { render(); return toast('Edge is blocking reminders. Run the RECUR installer again to allow them.', true, null, 6000); }
+  if (!await allowNotify()) return render();
   state.settings[kind] = true; save(); render();
   toast(`${REMINDERS[kind][2]} reminders on`);
   sendReminders();
 }
+// one row per kind of reminder; control(kind) is what goes at its right end
+const remindRows = control => Object.entries(REMINDERS).map(([k, [name, hint]]) => `<div class="rm-row"><div><div class="lbl">${name}</div><div class="hint">${hint}</div></div>
+          <div class="switch-wrap">${control(k)}</div></div>`).join('');
+const remindSwitch = (k, on, attrs) => `<button type="button" class="switch" role="switch" aria-checked="${on}" aria-label="${REMINDERS[k][2]} reminders" ${attrs} data-kind="${k}"></button>`;
 const reminderRow = () => `<div class="set-row reminders"><div class="lbl">Reminders</div><div class="hint">Pop-ups on your screen while RECUR is open or minimized.</div>
-        <div class="rm-list">${Object.entries(REMINDERS).map(([k, [name, hint, label]]) => `<div class="rm-row"><div><div class="lbl">${name}</div><div class="hint">${hint}</div></div>
-          <div class="switch-wrap"><span>${notifyOn(k) ? 'ON' : 'OFF'}</span>
-            <button class="switch" role="switch" aria-checked="${notifyOn(k)}" aria-label="${label} reminders" data-act="notify" data-kind="${k}"></button></div></div>`).join('')}</div></div>`;
+        <div class="rm-list">${remindRows(k => `<span>${notifyOn(k) ? 'ON' : 'OFF'}</span>${remindSwitch(k, notifyOn(k), 'data-act="notify"')}`)}</div></div>`;
 
+// On launch: every reminder is off and there's something to be reminded about, so ask (until "Don't ask me again")
+const remindDlg = $('#remindModal');
+function askReminders() {
+  const { expenses, cards, plans, settings } = state;
+  if (settings.remindNever || Object.keys(REMINDERS).some(notifyOn) || !(expenses.length + cards.length + plans.length)) return;
+  const blocked = !('Notification' in window) || Notification.permission === 'denied' || (location.protocol === 'file:' && !canNotify());
+  $('#remindMsg').textContent = blocked ? 'Edge is blocking them on this computer. To get reminders about bills, card payments and paydays, run the RECUR installer again. Your data stays.'
+    : 'Did you forget to turn them on? Pick what RECUR should remind you about.';
+  $('#remindPick').hidden = $('#remindGo').hidden = blocked;
+  $('#remindLater').textContent = blocked ? 'Close' : 'Not now';
+  $('#remindList').innerHTML = remindRows(k => remindSwitch(k, true, ''));
+  $('#remindNever').checked = $('#remindGo').disabled = false;
+  remindDlg.showModal();
+  remindDlg.focus();
+}
+$('#remindList').addEventListener('click', ev => {
+  const b = ev.target.closest('.switch'); if (!b) return;
+  b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true');
+  $('#remindGo').disabled = !$('#remindList [aria-checked="true"]');
+});
+$('#remindGo').addEventListener('click', async () => {
+  const kinds = $$('#remindList [aria-checked="true"]').map(b => b.dataset.kind);
+  remindDlg.close();
+  if (!await allowNotify()) return;
+  for (const k of kinds) state.settings[k] = true;
+  save(); render();
+  toast('Reminders on. You can change them in Settings.');
+  sendReminders();
+});
+$('#remindNever').addEventListener('change', ev => { state.settings.remindNever = ev.target.checked; save(); }); // at once, in case RECUR is closed right after
 // ---------------------------------------------------------------- notes
 // Free-form lists of one-off costs. They never touch the calendar, totals or exports.
 const COL_W = { text: '', amount: '128px', date: '160px', check: '92px' };
@@ -2967,7 +3039,8 @@ function renderBell() {
   const isWaiting = new Set(pays.map(x => `${x.e.id}|${toISO(x.d)}`));
   const coming = expected(t, addDays(t, state.settings.soonDays)).filter(x => !isWaiting.has(`${x.e.id}|${toISO(x.d)}`)).sort((x, y) => x.d - y.d);
   const c = $('#bellCount'), owed = list.length + cards.length, n = owed + pays.length;
-  c.hidden = !n; c.textContent = n > 99 ? '99+' : n;
+  const cap = k => (k > 99 ? '99+' : k);
+  c.hidden = !n; c.textContent = cap(n);
   const earnRow = ({ e, d }, waiting) => `<div class="pop-row"><div class="grow"><div class="nm">${esc(e.name)}</div><div class="sub">${esc(fmtLong(d))} · <span class="delta-in down">+${esc(money(e.amount))}</span></div>
         <div class="pop-tags">${waiting && d < t ? dueTag(e, d, 'due-txt') : `<span class="due-txt${waiting ? ' warm' : ''}">${whenLabel(d)}</span>`}${e.autopay ? autoTag(e) : ''}</div></div>${waiting ? gotBtn(e, d, true) : ''}</div>`;
   const next = `next ${state.settings.soonDays} days`, show = ui.bell;
@@ -2980,8 +3053,8 @@ function renderBell() {
     : '<div class="empty-mini">Nothing left to pay. Relax.</div>');
   const earnRows = pays.map(x => earnRow(x, true)).join('') + coming.map(x => earnRow(x, false)).join('');
   const earnings = earnRows || show === 'earnings' ? `<h4>Coming in · ${next}</h4>${earnRows || `<div class="empty-mini">No repeating earnings in the ${next}.</div>`}` : '';
-  const tab = (v, label) => `<button type="button" class="${v === show ? 'on' : ''}" aria-pressed="${v === show}" data-act="bell-show" data-v="${v}">${label}</button>`;
-  $('#bellPop').innerHTML = `<div class="pop-filter"><div class="seg cat-seg" role="group" aria-label="Show">${tab('all', 'All')}${tab('bills', 'Bills')}${tab('earnings', 'Earnings')}</div></div>`
+  const tab = (v, label, k = 0) => `<button type="button" class="${v === show ? 'on' : ''}" aria-pressed="${v === show}" data-act="bell-show" data-v="${v}">${label}${k ? `<span class="tab-n">${cap(k)}</span>` : ''}</button>`; // the two numbers add up to the bell's
+  $('#bellPop').innerHTML = `<div class="pop-filter"><div class="seg cat-seg" role="group" aria-label="Show">${tab('all', 'All')}${tab('bills', 'Bills', owed)}${tab('earnings', 'Earnings', pays.length)}</div></div>`
     + (show === 'earnings' ? '' : bills) + (show === 'bills' ? '' : earnings);
 }
 function renderNextUp() {
@@ -3074,6 +3147,13 @@ form.addEventListener('submit', ev => {
   };
   if (editingId) {
     const e = billById(editingId);
+    // one paid ahead of time keeps what you paid (on the day a bill is added, a new amount is a correction)
+    if (e.amount !== data.amount && e.created !== toISO(today())) {
+      for (const iso of Object.keys(paidMap(e))) {
+        const d = fromISO(iso);
+        if (d >= today() && actualOf(e, d) === null && keptOf(e, d) === null) (e.kept ||= {})[iso] = amtFor(e, d);
+      }
+    }
     // keep the old amount for deadlines already past, unless nothing has come due yet
     if (e.amount !== data.amount && occurrencesBetween({ ...e, active: true }, firstDay(e), addDays(today(), -1)).length) {
       const log = Array.isArray(e.amountLog) ? e.amountLog : (e.amountLog = []), t = toISO(today());
@@ -3149,10 +3229,11 @@ const TOURS = {
     ['.ov-trend', 'Month by Month', 'Compare your bills, expenses and earnings. Later months show what you already have planned.'],
   ],
   expenses: [ // the Bills page
-    ['.head-actions .btn.dark', 'Add a Bill', 'Anything you pay again and again, like rent, internet or subscriptions.'],
+    ['.head-actions .btn.dark', 'Add a Bill', 'Anything you pay again and again, like rent or internet. If the amount is different each time, tick Amount changes each time.'],
     ['.seg', 'Three Ways to Look', 'By Month shows receipts, Calendar shows dates, and All Bills is one simple list.'],
     ['.bill-summary', "What's Left to Pay", "The total for these months, what you've paid, and what's still left."],
     ['.ticket:not(.st-paid)', 'One Receipt per Bill', "Click Mark paid once you've paid it. The buttons beside it let you check past payments or edit the bill."],
+    ['.ticket:not(.st-paid) .icon-btn[data-act="set-amt"]', 'Set the Real Amount', "For bills that change each time, like electricity. The amount is a guess (~) until you click here and enter the real one."],
   ],
   spending: [ // the Expenses page
     ['.head-actions .btn.dark', 'Add an Expense', 'For one-time buys, like groceries or gas. Things that repeat go on the Bills page.'],
@@ -3161,9 +3242,9 @@ const TOURS = {
     ['.spend-month', 'Month by Month', 'Everything you bought, grouped by month. Use the pencil to edit and the trash to delete.'],
   ],
   earnings: [
-    ['.head-actions', 'Add What You Earn', 'Use Add earning for one-time money, and Add repeating earning for regular pay.'],
+    ['.head-actions .btn.dark', 'Add What You Earn', 'Pick One time for money you got once, or Repeating for a regular salary.'],
     ['.stats', 'Your Earnings at a Glance', "What you've earned, what's going out, and what's left over this month."],
-    ['.plan-card', 'Repeating Earnings', "Your regular pay and when it's coming next. Click Mark received when it arrives."],
+    ['.plan-card', 'Repeating Earnings', "Your regular pay and when it's coming next. RECUR adds the ones marked Auto for you. For the rest, click Mark received."],
     ['.spend-month', 'Month by Month', 'Everything you earned, grouped by month. Use the pencil to edit and the trash to delete.'],
   ],
   notes: [
@@ -3212,7 +3293,11 @@ function tourStep(i) {
   // bring the whole section into view if it isn't yet, with room for the box when that goes under it
   const top = $('.topbar').getBoundingClientRect().bottom + TOUR_EDGE, room = innerHeight - top;
   const need = r.height + TOUR_EDGE + (tourBeside(r) ? 0 : $('.tour-box').offsetHeight + TOUR_GAP);
-  if (r.top < top || r.top + need > innerHeight) view.scrollTo({ top: view.scrollTop + r.top - top - Math.max(0, room - need) / 2, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+  const goal = r.top < top || r.top + need > innerHeight ? view.scrollTop + r.top - top - Math.max(0, room - need) / 2 : view.scrollTop;
+  const to = Math.max(0, Math.min(goal, view.scrollHeight - view.clientHeight)), end = r.top + view.scrollTop - to; // where the section ends up
+  // near the end of a page it can't scroll far enough for the box to fit under the section: then the box goes above it
+  tourCtx.above = !tourBeside(r) && end + need > innerHeight + 1 && end + r.height + TOUR_EDGE <= innerHeight && end >= $('.tour-box').offsetHeight + TOUR_GAP + TOUR_EDGE;
+  if (goal !== view.scrollTop) view.scrollTo({ top: to, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
 }
 // keeps the light and the box on the section while the page scrolls, the window changes size or the page redraws
 function tourFollow() {
@@ -3220,15 +3305,15 @@ function tourFollow() {
   const el = tourEl(tourCtx.steps[tourCtx.i][0]);
   if (!el) return tourDlg.close();
   const r = el.getBoundingClientRect(), spot = $('.tour-spot'), box = $('.tour-box'), arrow = $('.tour-arrow');
-  const w = box.offsetWidth, h = box.offsetHeight, side = tourBeside(r);
+  const w = box.offsetWidth, h = box.offsetHeight, side = tourBeside(r), above = !side && tourCtx.above && r.top >= h + TOUR_GAP + TOUR_EDGE;
   // with the box under it, a tall section is lit only as far down as leaves room for the box
-  const bottom = Math.min(r.bottom, innerHeight - TOUR_EDGE - (side ? 0 : h + TOUR_GAP));
+  const bottom = Math.min(r.bottom, innerHeight - TOUR_EDGE - (side || above ? 0 : h + TOUR_GAP));
   Object.assign(spot.style, { left: `${r.left - 4}px`, top: `${r.top - 4}px`, width: `${r.width + 8}px`, height: `${Math.max(0, bottom - r.top) + 8}px` });
-  const x = side === 'right' ? r.right + TOUR_GAP : side ? r.left - TOUR_GAP - w : r.left + (r.width - w) / 2, y = side ? r.top + Math.min(16, r.height / 2 - 36) : bottom + TOUR_GAP; // a small button: arrow at its middle
+  const x = side === 'right' ? r.right + TOUR_GAP : side ? r.left - TOUR_GAP - w : r.left + (r.width - w) / 2, y = side ? r.top + Math.min(16, r.height / 2 - 36) : above ? r.top - TOUR_GAP - h : bottom + TOUR_GAP; // a small button: arrow at its middle
   const left = Math.max(TOUR_EDGE, Math.min(x, innerWidth - w - TOUR_EDGE));
   box.style.left = `${left}px`;
   box.style.top = `${Math.max(TOUR_EDGE, Math.min(y, innerHeight - h - TOUR_EDGE))}px`;
-  arrow.className = `tour-arrow ${side || 'below'}`;
+  arrow.className = `tour-arrow ${side || (above ? 'above' : 'below')}`;
   arrow.style.left = side ? '' : `${Math.max(20, Math.min(r.left + r.width / 2 - left - 8, w - 36))}px`; // under the section, even when the box had to shift
   tourCtx.frame = requestAnimationFrame(tourFollow);
 }
@@ -3537,6 +3622,19 @@ function loadSample() {
 }
 
 // ---------------------------------------------------------------- toasts
+// They go inside the pop-up that's open on top: anything outside it is under its backdrop and can't be clicked (Undo).
+// #toasts is a popover, so it shows above the pop-up itself.
+const openDialogs = []; // the last one opened is on top
+function placeToasts() {
+  const box = $('#toasts'), home = openDialogs.findLast(d => d.open) || document.body;
+  if (box.parentElement !== home) { for (const t of box.children) t.style.animation = 'none'; home.append(box); }
+  if (box.children.length && !box.matches(':popover-open')) box.showPopover();
+}
+$$('dialog').forEach(d => new MutationObserver(() => {
+  const i = openDialogs.indexOf(d);
+  if (d.open && i < 0) openDialogs.push(d); else if (!d.open && i >= 0) openDialogs.splice(i, 1);
+  placeToasts();
+}).observe(d, { attributes: true, attributeFilter: ['open', 'class'] }));
 function toast(msg, warn = false, undo = null, ms = undo ? 5000 : 2600) {
   const el = document.createElement('div');
   el.className = `toast ${warn ? 'warn' : ''}`;
@@ -3546,7 +3644,7 @@ function toast(msg, warn = false, undo = null, ms = undo ? 5000 : 2600) {
     b.addEventListener('click', () => { el.remove(); undo(); });
     el.append(b);
   }
-  $('#toasts').appendChild(el);
+  $('#toasts').appendChild(el); placeToasts();
   setTimeout(() => el.remove(), ms);
   return el;
 }
@@ -3584,7 +3682,6 @@ document.addEventListener('click', ev => {
   else if (act === 'er-edit') openEarn(id);
   else if (act === 'er-del') deleteEarn(id);
   else if (act === 'er-all') { earnUi.all = true; render(); }
-  else if (act === 'pl-add') openPlan();
   else if (act === 'pl-edit') openPlan(id);
   else if (act === 'pl-menu') planMenu(el);
   else if (act === 'pl-got') { showBell(false); openGot(id, el.dataset.date); }
@@ -3718,10 +3815,11 @@ const updCheck = () => Updater.check(false, () => { if ((Updater.available() || 
 updCheck();
 setInterval(updCheck, 3600e3);
 {
-  const t = today(), soon = unpaid(upcoming(t, addDays(t, 2))), cc = ccAlerts(2);
-  if (soon.length) setTimeout(() => toast(`${soon.length} deduction${soon.length > 1 ? 's' : ''} due within 3 days`, true), 400);
-  if (cc.length) setTimeout(() => toast(`${cc.length} credit card payment${cc.length > 1 ? 's' : ''} ${cc.some(x => x.s.late) ? 'late or ' : ''}due within 3 days`, true), 700);
+  const t = today(), soon = unpaid(upcoming(t, addDays(t, SOON))), cc = ccAlerts(SOON);
+  if (soon.length) setTimeout(() => toast(`${soon.length} deduction${soon.length > 1 ? 's' : ''} due within ${SOON} days`, true), 400);
+  if (cc.length) setTimeout(() => toast(`${cc.length} credit card payment${cc.length > 1 ? 's' : ''} ${cc.some(x => x.s.late) ? 'late or ' : ''}due within ${SOON} days`, true), 700);
   sendReminders();
+  askReminders();
 }
 // re-render when the date rolls over while the app stays open (and send that day's reminders)
 let lastDay = toISO(today()), oldDay = false; // oldDay: the page still shows yesterday (you were busy in it)
